@@ -7,6 +7,16 @@ import pandas as pd
 import itertools
 import time
 from pathlib import Path
+import os
+import sys
+
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
+
+# Exchange rate for the USD figures
+COP_PER_USD = 4052.86
 import pickle
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -82,9 +92,12 @@ class FoodDonationOptimizer:
         self.pi = params['pi_penalty']
         self.c_trans = params['c_trans']
         self.alpha = params['alpha_outsource']
-        self.product_costs = params['product_costs']
-        self.food_bank_capacity = params['food_bank_capacity']
-        
+        # Copy the dicts: `data` is the worker-wide cached JSON shared by every
+        # scenario, and update_parameters() scales capacities in place. Without
+        # the copy, each scenario's multiplier compounds onto the next one.
+        self.product_costs = dict(params['product_costs'])
+        self.food_bank_capacity = dict(params['food_bank_capacity'])
+
         trans_cap = params['transport_capacity_per_period']
         self.transport_capacity = {t: trans_cap for t in self.T}
     
@@ -373,6 +386,15 @@ def _worker_initializer(json_file):
     _worker_env.start()
 
 
+PARAM_NAMES = ['beta', 'pi', 'c_trans', 'alpha', 'bank_capacity', 'transport_capacity']
+
+
+def _actual_values(scenario):
+    """Actual parameter values (multiplier × base) carried into the results.
+    The bare 'beta', 'pi', ... columns are MULTIPLIERS, not parameter values."""
+    return {f'{p}_actual': scenario[f'{p}_actual'] for p in PARAM_NAMES}
+
+
 def solve_single_scenario(scenario_data, time_limit):
     """Solve one scenario using the worker-local Gurobi env and pre-parsed data."""
     global _worker_env, _worker_json_data
@@ -408,6 +430,7 @@ def solve_single_scenario(scenario_data, time_limit):
                 'alpha': scenario['alpha'],
                 'bank_capacity': scenario['bank_capacity'],
                 'transport_capacity': scenario['transport_capacity'],
+                **_actual_values(scenario),
                 'objective_value': obj_value,
                 'status': status,
                 'solve_time': solve_time
@@ -423,6 +446,7 @@ def solve_single_scenario(scenario_data, time_limit):
             'alpha': scenario['alpha'],
             'bank_capacity': scenario['bank_capacity'],
             'transport_capacity': scenario['transport_capacity'],
+            **_actual_values(scenario),
             'objective_value': None,
             'status': -1,
             'solve_time': 0,
@@ -434,7 +458,7 @@ class SensitivityAnalyzer:
     def __init__(self, json_file, n_processes=4):
         self.json_file = json_file
         self.base_params = {}
-        self.param_names = ['beta', 'pi', 'c_trans', 'alpha', 'bank_capacity', 'transport_capacity']
+        self.param_names = list(PARAM_NAMES)
         # OPTIMIZED: Reduced from 7 levels to 5 levels
         self.levels = [0.5, 0.85, 1.0, 1.3, 1.5]
         self.results_dir = Path('sensitivity_results')
@@ -460,8 +484,11 @@ class SensitivityAnalyzer:
             'pi': params['pi_penalty'],
             'c_trans': params['c_trans'],
             'alpha': params['alpha_outsource'],
-            'bank_capacity': 1.0,
-            'transport_capacity': 1.0
+            # Capacities: base values in kg/day, used ONLY for reporting/labels.
+            # The solver applies them as multipliers (scenario['bank_capacity'],
+            # scenario['transport_capacity']), never through these values.
+            'bank_capacity': float(sum(params['food_bank_capacity'].values())),  # total, all banks
+            'transport_capacity': float(params['transport_capacity_per_period'])
         }
     
     def generate_design_matrix(self):
@@ -471,7 +498,16 @@ class SensitivityAnalyzer:
         
         for param in self.param_names:
             design_matrix[f'{param}_actual'] = design_matrix[param] * self.base_params[param]
-        
+
+        # β must stay in [0, 1): with β ≥ 1 the net transport effect (β − 1)·c_trans
+        # is positive and the model transports/outsources for the tax gain alone.
+        beta_max = design_matrix['beta_actual'].max()
+        if not (design_matrix['beta_actual'] >= 0).all() or beta_max >= 1:
+            raise ValueError(
+                f"β levels must be in [0, 1); max β = {beta_max:.4f} "
+                f"(base {self.base_params['beta']} × {max(self.levels)})."
+            )
+
         design_matrix['scenario_id'] = range(len(design_matrix))
         
         design_matrix.to_csv(self.results_dir / 'design_matrix.csv', index=False)
@@ -533,6 +569,10 @@ class SensitivityAnalyzer:
                 all_results.extend(results)
         
         df = pd.DataFrame(all_results)
+        # Recompute actual values from the multipliers so they always use the
+        # current base values (capacities in kg/day), even for older pickles.
+        for p in self.param_names:
+            df[f'{p}_actual'] = df[p] * self.base_params[p]
         df.to_csv(self.results_dir / 'all_results.csv', index=False)
         
         print(f"Loaded {len(df)} results")
@@ -563,27 +603,44 @@ class SensitivityAnalyzer:
         for param in self.param_names:
             effects = []
             elast = []
-            
+
+            # Elasticity must compare like with like. V1 compared the MEAN over all
+            # other factors at a level against the single base POINT Z0; the mean
+            # sits ~0.6% above Z0 regardless of the parameter, which produced
+            # spurious elasticities (non-zero for parameters with no effect, sign
+            # flips across levels). Now:
+            #   elasticity       = mean-vs-mean: (Zbar(level) - Zbar(1.0)) / Zbar(1.0) / (level - 1)
+            #   elasticity_ofat  = one-at-a-time: this parameter varied, the other 5 at base
+            mean_at_base = df_optimal[df_optimal[param] == 1.0]['objective_value'].mean()
+            others = [p for p in self.param_names if p != param]
+            ofat = (df_optimal[(df_optimal[others] == 1.0).all(axis=1)]
+                    .set_index(param)['objective_value'])
+
             for level in self.levels:
                 subset = df_optimal[df_optimal[param] == level]
                 avg_obj = subset['objective_value'].mean()
-                
+
                 effects.append({
                     'parameter': param,
                     'level': level,
+                    'value': level * self.base_params[param],
                     'avg_objective': avg_obj,
+                    'objective_one_at_a_time': ofat.get(level, np.nan),
                     'count': len(subset)
                 })
-                
+
                 if level != 1.0:
-                    delta_Z = avg_obj - Z0
                     delta_p = level - 1.0
-                    elasticity = (delta_Z / Z0) / delta_p if delta_p != 0 else 0
-                    
+                    elasticity = ((avg_obj - mean_at_base) / mean_at_base) / delta_p
+                    z_ofat = ofat.get(level, np.nan)
+                    elasticity_ofat = ((z_ofat - Z0) / Z0) / delta_p
+
                     elast.append({
                         'parameter': param,
                         'level': level,
-                        'elasticity': elasticity
+                        'value': level * self.base_params[param],
+                        'elasticity': elasticity,
+                        'elasticity_ofat': elasticity_ofat
                     })
             
             main_effects[param] = pd.DataFrame(effects)
@@ -620,6 +677,8 @@ class SensitivityAnalyzer:
                             'param_j': param_j,
                             'level_i': level_i,
                             'level_j': level_j,
+                            'value_i': level_i * self.base_params[param_i],
+                            'value_j': level_j * self.base_params[param_j],
                             'avg_objective': avg_obj,
                             'count': len(subset)
                         })
@@ -710,23 +769,93 @@ class SensitivityAnalyzer:
         
         return model, poly, metamodel_metrics
     
+    CAPACITY_PARAMS = ('bank_capacity', 'transport_capacity')
+
+    def _fmt_value(self, param, value):
+        """Actual parameter value as text; capacities in kg/day."""
+        if param in self.CAPACITY_PARAMS:
+            return f"{value:,.0f} kg/day"
+        return f"{value:.4g}"
+
+    def _level_labels(self, param, levels):
+        """Tick labels such as '×0.5\\n(0.185)' so multipliers aren't read as values."""
+        return [f"×{lv:g}\n({self._fmt_value(param, lv * self.base_params[param])})" for lv in levels]
+
+    def check_beta_monotonicity(self, df, main_effects_df):
+        """Z must be non-decreasing in β (β only multiplies non-negative benefits).
+        Checks the β main effect and every combination of the other 5 parameters."""
+        tol = 1e-6
+        me = main_effects_df[main_effects_df['parameter'] == 'beta'].sort_values('level')
+        z_me = me['avg_objective'].tolist()
+        main_ok = all(z_me[i] <= z_me[i + 1] + tol * max(1.0, abs(z_me[i])) for i in range(len(z_me) - 1))
+
+        others = [p for p in self.param_names if p != 'beta']
+        d = df[df['objective_value'].notna()]
+        n_combos, bad, incomplete = 0, [], 0
+        for key, g in d.groupby(others):
+            n_combos += 1
+            g = g.sort_values('beta')
+            if len(g) < len(self.levels):
+                incomplete += 1
+            z = g['objective_value'].tolist()
+            if any(z[i] > z[i + 1] + tol * max(1.0, abs(z[i])) for i in range(len(z) - 1)):
+                bad.append(dict(zip(others, key)))
+
+        result = {'main_effect_monotone': main_ok, 'combinations': n_combos,
+                  'combinations_decreasing': len(bad), 'combinations_incomplete': incomplete,
+                  'examples': bad[:5]}
+        pd.DataFrame(bad).to_csv(self.results_dir / 'beta_monotonicity_violations.csv', index=False)
+        status = "OK" if main_ok and not bad else "FAILED"
+        print(f"β monotonicity check: {status} - main effect monotone: {main_ok}; "
+              f"{len(bad)} of {n_combos} combinations decrease with β")
+        return result
+
+    PARAM_TITLES = {
+        'beta': 'β (tax benefit)',
+        'pi': 'π (waste penalty)',
+        'c_trans': 'c_trans (transport cost)',
+        'alpha': 'α (outsourcing factor)',
+        'bank_capacity': 'Food bank capacity',
+        'transport_capacity': 'Transport capacity',
+    }
+
     def plot_main_effects(self, main_effects_df):
-        fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+        """Mean objective per level (main effect), in USD thousands at COP_PER_USD.
+        All panels share the y axis so the size of each effect can be compared."""
+        from matplotlib.ticker import FuncFormatter
+        plt.rcParams.update({'font.size': 10})
+        cm = 1 / 2.54
+        fig, axes = plt.subplots(3, 2, figsize=(16 * cm, 19 * cm), sharey=True)
         axes = axes.flatten()
-        
+        ymax = (main_effects_df['avg_objective'] / COP_PER_USD / 1000.0).max()
+
         for idx, param in enumerate(self.param_names):
-            subset = main_effects_df[main_effects_df['parameter'] == param]
-            
-            axes[idx].plot(subset['level'], subset['avg_objective'], marker='o', linewidth=2)
-            axes[idx].set_xlabel(f'{param} multiplier', fontsize=12)
-            axes[idx].set_ylabel('Average Objective Value', fontsize=12)
-            axes[idx].set_title(f'Main Effect: {param}', fontsize=14, fontweight='bold')
-            axes[idx].grid(True, alpha=0.3)
-        
-        plt.tight_layout()
-        plt.savefig(self.results_dir / 'main_effects_plot.png', dpi=300, bbox_inches='tight')
-        plt.close()
-    
+            ax = axes[idx]
+            subset = main_effects_df[main_effects_df['parameter'] == param].sort_values('level')
+            y = subset['avg_objective'] / COP_PER_USD / 1000.0
+            ax.plot(subset['level'], y, color='#2f7fd8', marker='o', markersize=6,
+                    markeredgecolor='white', markeredgewidth=0.8, linewidth=1.8)
+            ax.set_xticks(list(subset['level']))
+            ax.set_xticklabels([f"{lv:g}" for lv in subset['level']])
+            base_txt = self._fmt_value(param, self.base_params[param]) if self.base_params else ''
+            title = self.PARAM_TITLES.get(param, param)
+            ax.set_title(f"{title}\n(base = {base_txt})" if base_txt else title,
+                         fontsize=10, fontweight='bold', loc='left')
+            ax.set_ylim(0, ymax * 1.10)
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+            ax.tick_params(labelsize=10)
+            ax.grid(True, axis='y', color='#dddddd', linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s in ('top', 'right'):
+                ax.spines[s].set_visible(False)
+            if idx % 2 == 0:
+                ax.set_ylabel('Net benefit (USD thousands)', fontsize=10)
+
+        fig.supxlabel('Multiplier of the base value', fontsize=10)
+        fig.tight_layout()
+        fig.savefig(self.results_dir / 'main_effects_plot.png', dpi=300)
+        plt.close(fig)
+
     def plot_elasticities(self, elasticities_df):
         fig, ax = plt.subplots(figsize=(12, 6))
         
@@ -776,9 +905,11 @@ class SensitivityAnalyzer:
         fig, ax = plt.subplots(figsize=(10, 8))
         
         sns.heatmap(pivot, annot=True, fmt='.0f', cmap='RdYlGn', ax=ax, cbar_kws={'label': 'Objective Value'})
-        
-        ax.set_xlabel(f'{param_j} multiplier', fontsize=12)
-        ax.set_ylabel(f'{param_i} multiplier', fontsize=12)
+        ax.set_xticklabels(self._level_labels(param_j, pivot.columns), rotation=0)
+        ax.set_yticklabels(self._level_labels(param_i, pivot.index), rotation=0)
+
+        ax.set_xlabel(f'{param_j}: ×multiplier (actual value)', fontsize=12)
+        ax.set_ylabel(f'{param_i}: ×multiplier (actual value)', fontsize=12)
         ax.set_title(f'Two-Way Interaction: {param_i} × {param_j}', fontsize=14, fontweight='bold')
         
         plt.tight_layout()
@@ -800,7 +931,12 @@ class SensitivityAnalyzer:
         report.append(f"   Infeasible solutions: {(df['status'] == GRB.INFEASIBLE).sum()}")
         report.append(f"   Parameters analyzed: {len(self.param_names)}")
         report.append(f"   Levels per parameter: {len(self.levels)}")
-        report.append(f"   Levels used: {self.levels}")
+        report.append(f"   Levels used (multipliers of each base value): {self.levels}")
+        report.append("   Actual values per level:")
+        for param in self.param_names:
+            values = ", ".join(self._fmt_value(param, lv * self.base_params[param]) for lv in self.levels)
+            report.append(f"     {param:20s}: base {self._fmt_value(param, self.base_params[param])} -> [{values}]")
+        report.append("     (bank_capacity = total daily capacity of all food banks; each bank is scaled by the same multiplier)")
         report.append(f"   Design type: Full factorial (5^6)")
         report.append(f"   Parallel processes: {self.n_processes}")
         report.append("")
@@ -809,8 +945,22 @@ class SensitivityAnalyzer:
         report.append("-" * 80)
         report.append(f"   Base objective value (Z0): ${Z0:,.2f}")
         for param, value in self.base_params.items():
-            report.append(f"   {param}: {value}")
+            report.append(f"   {param}: {self._fmt_value(param, value)}")
         report.append("")
+
+        mono = getattr(self, 'beta_monotonicity', None)
+        if mono is not None:
+            ok = mono['main_effect_monotone'] and mono['combinations_decreasing'] == 0
+            report.append("2b. SANITY CHECK: Z NON-DECREASING IN β")
+            report.append("-" * 80)
+            report.append(f"   Result: {'PASSED' if ok else 'FAILED'}")
+            report.append(f"   β main effect monotone: {mono['main_effect_monotone']}")
+            report.append(f"   Combinations of the other 5 parameters: {mono['combinations']}")
+            report.append(f"   Combinations where Z decreases with β: {mono['combinations_decreasing']}")
+            report.append(f"   Combinations missing some β level (non-optimal runs): {mono['combinations_incomplete']}")
+            if not ok:
+                report.append("   See beta_monotonicity_violations.csv")
+            report.append("")
         
         report.append("3. MAIN EFFECTS (ANOVA)")
         report.append("-" * 80)
@@ -822,11 +972,18 @@ class SensitivityAnalyzer:
         
         report.append("4. AVERAGE ELASTICITIES")
         report.append("-" * 80)
+        report.append("   ε = (Zbar(level) - Zbar(×1.0)) / Zbar(×1.0) / (multiplier - 1), main-effect means")
         avg_elasticities = elasticities_df.groupby('parameter')['elasticity'].apply(lambda x: np.abs(x).mean())
         avg_elasticities_sorted = avg_elasticities.sort_values(ascending=False)
         for param, elast in avg_elasticities_sorted.items():
             classification = "HIGH" if elast > 1 else "MEDIUM" if elast >= 0.5 else "LOW"
             report.append(f"   {param:20s}: |ε| = {elast:6.3f} [{classification}]")
+        report.append("")
+        report.append("   Elasticity by level (mean-vs-mean | one-at-a-time from the base case):")
+        for param in self.param_names:
+            sub = elasticities_df[elasticities_df['parameter'] == param].sort_values('level')
+            cells = ", ".join(f"×{r.level:g}: {r.elasticity:+.4f} | {r.elasticity_ofat:+.4f}" for r in sub.itertuples())
+            report.append(f"   {param:20s}: {cells}")
         report.append("")
         
         report.append("5. METAMODEL QUALITY")
@@ -873,7 +1030,7 @@ class SensitivityAnalyzer:
         
         report_text = "\n".join(report)
         
-        with open(self.results_dir / 'sensitivity_analysis_report.txt', 'w') as f:
+        with open(self.results_dir / 'sensitivity_analysis_report.txt', 'w', encoding='utf-8') as f:
             f.write(report_text)
         
         print(report_text)
@@ -893,7 +1050,7 @@ def main():
     print("="*80)
     print()
     
-    json_file = 'instance_distance_exp.json'
+    json_file = os.path.join(INSTANCE_DIR, 'instance_distance_exp.json')
     
     # Initialize analyzer with parallel processing
     # You can specify n_processes manually, or let it use CPU count - 1
@@ -911,28 +1068,38 @@ def main():
     batch_size = len(design_matrix)  # Process all scenarios at once
     n_batches = int(np.ceil(len(design_matrix) / batch_size))
     
-    for batch_idx in range(n_batches):
+    # `python analisys_sensibi.py --analyze-only` skips the solves and rebuilds
+    # tables, plots and report from the existing sensitivity_results/results_*.pkl
+    analyze_only = '--analyze-only' in sys.argv
+    if analyze_only:
+        print("--analyze-only: skipping solves, using existing results_*.pkl\n")
+
+    for batch_idx in range(0 if analyze_only else n_batches):
         start_idx = batch_idx * batch_size
         end_idx = min((batch_idx + 1) * batch_size, len(design_matrix))
-        
+
         print(f"\nBatch {batch_idx + 1}/{n_batches}: Scenarios {start_idx} to {end_idx}")
-        
+
         results = analyzer.run_full_factorial_parallel(
             design_matrix,
             start_idx=start_idx,
             end_idx=end_idx,
             time_limit=60
         )
-    
+
     print("\n✓ All batches completed\n")
-    
+
     print("Step 3: Loading and consolidating results...")
     df = analyzer.load_all_results()
     print(f"✓ Loaded {len(df)} results\n")
-    
+
     print("Step 4: Calculating main effects...")
     main_effects_df, elasticities_df, Z0 = analyzer.calculate_main_effects(df)
     print("✓ Main effects calculated\n")
+
+    print("Step 4b: Checking that Z is non-decreasing in β...")
+    analyzer.beta_monotonicity = analyzer.check_beta_monotonicity(df, main_effects_df)
+    print()
     
     print("Step 5: Calculating two-way interactions...")
     interactions_df = analyzer.calculate_two_way_interactions(df)

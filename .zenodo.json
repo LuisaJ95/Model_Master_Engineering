@@ -1,0 +1,32 @@
+{
+  "title": "FoodDonationOptimizer: Version 2.0",
+  "version": "v2.0.0",
+  "upload_type": "software",
+  "description": "<p>Version 2.0 of the optimization model developed for the master's thesis \"Design of a Supply Chain for the Reduction of Perishable Food Waste through Food Donation under the Colombian Regulatory Framework\" (Universidad de Antioquia).</p><p>This version contains the code revised in response to the thesis reviewers: a fix to the sensitivity analysis (food bank capacity multipliers compounded across scenarios), corrected elasticities, a corrected high level of the tax incentive in Experiment 3 (β = 0.95), guards for β &lt; 1, labelled sensitivity outputs, export of the objective function components in COP and USD, and figures in USD. The formulation is unchanged. See CHANGELOG.md for details.</p><p>The instance data are not included because they come from confidential company records.</p>",
+  "creators": [
+    {
+      "name": "Jimenez Ramirez, Luisa Fernanda",
+      "affiliation": "Universidad de Antioquia"
+    }
+  ],
+  "license": "cc-by-4.0",
+  "access_right": "open",
+  "keywords": [
+    "food donation",
+    "food waste",
+    "food banks",
+    "linear programming",
+    "supply chain optimization",
+    "Gurobi",
+    "tax incentives",
+    "Colombia"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "10.5281/zenodo.21782042",
+      "relation": "isNewVersionOf",
+      "scheme": "doi",
+      "resource_type": "software"
+    }
+  ]
+}

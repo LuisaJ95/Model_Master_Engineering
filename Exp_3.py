@@ -1,21 +1,21 @@
 """
-3² FACTORIAL EXPERIMENT - INTERACTION BETWEEN TAX INCENTIVES AND TRANSPORT CAPACITY
+EXPERIMENTO FACTORIAL 3² - INTERACCIÓN ENTRE INCENTIVOS FISCALES Y CAPACIDAD DE TRANSPORTE
 
-This experiment analyzes the joint effect of:
-- Factor 1: Tax benefit (β) - 3 levels
-- Factor 2: Own transport capacity - 3 levels
+Este experimento analiza el efecto conjunto de:
+- Factor 1: Beneficio fiscal (β) - 3 niveles (Bajo 0.10×base, Medio base, Alto 0.95; siempre β < 1)
+- Factor 2: Capacidad de transporte propia - 3 niveles
 
-Total: 9 experimental scenarios (3×3)
+Total: 9 escenarios experimentales (3×3)
 
-Response variables:
-1. Total net benefit
-2. Compliance rate
-3. Outsourcing percentage
+Variables de respuesta:
+1. Beneficio neto total
+2. Tasa de cumplimiento
+3. Porcentaje de subcontratación
 
-Analysis:
-- Interaction plots
-- Eta squared (η²) to quantify effect size
-- Elasticity matrix
+Análisis:
+- Gráficos de interacción
+- Eta cuadrado (η²) para cuantificar tamaño del efecto
+- Matriz de elasticidad
 """
 
 import gurobipy as gp
@@ -28,9 +28,17 @@ from copy import deepcopy
 import time
 import os
 
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
+
+# Tasa de cambio para figuras en USD
+COP_PER_USD = 4052.86
+
 
 # ==============================================================================
-# OPTIMIZER CLASS (COPIED FROM ORIGINAL MODEL)
+# CLASE OPTIMIZADOR (COPIADA DEL MODELO ORIGINAL)
 # ==============================================================================
 
 class FoodDonationOptimizer:
@@ -480,132 +488,145 @@ class FoodDonationOptimizer:
 
 
 # ==============================================================================
-# 3² FACTORIAL EXPERIMENTAL DESIGN
+# DISEÑO EXPERIMENTAL FACTORIAL 3²
 # ==============================================================================
 
-class FactorialExperiment:
+class ExperimentoFactorial:
     """
-    3² factorial experiment to analyze the interaction between:
-    - Tax benefit (β)
-    - Own transport capacity
+    Experimento factorial 3² para analizar la interacción entre:
+    - Beneficio fiscal (β)
+    - Capacidad de transporte propia
     """
     
     def __init__(self, instance_file='instance_distance_exp.json'):
         """
-        Initialize experiment.
+        Inicializar experimento.
         
         Args:
-            instance_file: JSON file with the instance data
+            instance_file: Archivo JSON con los datos de la instancia
         """
         self.instance_file = instance_file
-        self.results = []
+        self.resultados = []
         
-        # Load base data
+        # Cargar datos base
         with open(instance_file, 'r', encoding='utf-8') as f:
-            self.base_data = json.load(f)
+            self.data_base = json.load(f)
         
-        # Save original base values
-        self.base_beta = self.base_data['parameters']['beta_1']
-        self.base_capacity = self.base_data['parameters']['transport_capacity_per_period']
+        # Guardar valores base originales
+        self.beta_base = self.data_base['parameters']['beta_1']
+        self.capacidad_base = self.data_base['parameters']['transport_capacity_per_period']
         
         print("="*80)
-        print("3² FACTORIAL EXPERIMENT - INTERACTION β × TRANSPORT CAPACITY")
+        print("EXPERIMENTO FACTORIAL 3² - INTERACCIÓN β × CAPACIDAD DE TRANSPORTE")
         print("="*80)
-        print(f"\nBase values:")
-        print(f"  β (tax benefit): {self.base_beta}")
-        print(f"  Transport capacity: {self.base_capacity} kg/period")
+        print(f"\nValores base:")
+        print(f"  β (beneficio fiscal): {self.beta_base}")
+        print(f"  Capacidad transporte: {self.capacidad_base} kg/periodo")
     
-    def define_factorial_levels(self):
+    def definir_niveles_factoriales(self):
         """
-        Define the 3 levels for each factor.
+        Define los 3 niveles para cada factor.
         
-        Factor 1 (β): Low (10%), Medium (100%), High (400%)
-        Factor 2 (Capacity): Limited (10%), Standard (100%), Expanded (400%)
+        Factor 1 (β): Bajo (10% del base), Medio (base), Alto (0.95, valor absoluto)
+        Factor 2 (Capacidad): Limitada (10%), Estándar (100%), Expandida (400%)
+
+        V2: el nivel Alto de β era 4 × base (= 1.48 con base 0.37). Con β ≥ 1 el
+        efecto neto del transporte, (β − 1)·c_trans, es positivo y el modelo
+        terceriza por ganancia fiscal, no por necesidad operativa. Se fija en
+        0.95, el mismo valor alto usado en la validación (model_validation.py).
         """
-        # Factor 1 levels: Tax benefit (β)
-        self.beta_levels = {
-            'Low': 0.10 * self.base_beta,
-            'Medium': 1.00 * self.base_beta,
-            'High': 4.00 * self.base_beta
+        # Niveles del factor 1: Beneficio fiscal (β)
+        self.niveles_beta = {
+            'Bajo': 0.10 * self.beta_base,
+            'Medio': 1.00 * self.beta_base,
+            'Alto': 0.95
         }
+
+        # β debe estar en [0, 1): ningún régimen fiscal devuelve más del 100 % del costo
+        for nivel, valor in self.niveles_beta.items():
+            if not 0 <= valor < 1:
+                raise ValueError(
+                    f"Nivel de β '{nivel}' = {valor:.4f} fuera de [0, 1). "
+                    "Con β ≥ 1 el transporte genera ganancia por sí mismo."
+                )
         
-        # Factor 2 levels: Transport capacity
-        self.capacity_levels = {
-            'Limited': 0.10 * self.base_capacity,
-            'Standard': 1.00 * self.base_capacity,
-            'Expanded': 4.00 * self.base_capacity
+        # Niveles del factor 2: Capacidad de transporte
+        self.niveles_capacidad = {
+            'Limitada': 0.10 * self.capacidad_base,
+            'Estándar': 1.00 * self.capacidad_base,
+            'Expandida': 4.00 * self.capacidad_base
         }
         
         print("\n" + "-"*80)
-        print("FACTORIAL LEVELS DEFINED")
+        print("NIVELES FACTORIALES DEFINIDOS")
         print("-"*80)
         
-        print("\nFactor 1 - Tax Benefit (β):")
-        for level, value in self.beta_levels.items():
-            pct = (value / self.base_beta) * 100
-            print(f"  {level:10s}: {value:.4f} ({pct:.0f}% of base)")
+        print("\nFactor 1 - Beneficio Fiscal (β):")
+        for nivel, valor in self.niveles_beta.items():
+            pct = (valor / self.beta_base) * 100
+            print(f"  {nivel:10s}: {valor:.4f} ({pct:.0f}% del base)")
         
-        print("\nFactor 2 - Transport Capacity:")
-        for level, value in self.capacity_levels.items():
-            pct = (value / self.base_capacity) * 100
-            print(f"  {level:10s}: {value:.2f} kg ({pct:.0f}% of base)")
+        print("\nFactor 2 - Capacidad de Transporte:")
+        for nivel, valor in self.niveles_capacidad.items():
+            pct = (valor / self.capacidad_base) * 100
+            print(f"  {nivel:10s}: {valor:.2f} kg ({pct:.0f}% del base)")
     
-    def generate_scenarios(self):
+    def generar_escenarios(self):
         """
-        Generate the 9 factorial combinations (3×3).
+        Genera las 9 combinaciones factoriales (3×3).
         """
-        self.scenarios = []
+        self.escenarios = []
         
-        for beta_name, beta_value in self.beta_levels.items():
-            for cap_name, cap_value in self.capacity_levels.items():
-                scenario = {
-                    'id': len(self.scenarios) + 1,
-                    'beta_level': beta_name,
-                    'beta_value': beta_value,
-                    'capacity_level': cap_name,
-                    'capacity_value': cap_value
+        for nombre_beta, valor_beta in self.niveles_beta.items():
+            for nombre_cap, valor_cap in self.niveles_capacidad.items():
+                escenario = {
+                    'id': len(self.escenarios) + 1,
+                    'beta_nivel': nombre_beta,
+                    'beta_valor': valor_beta,
+                    'capacidad_nivel': nombre_cap,
+                    'capacidad_valor': valor_cap
                 }
-                self.scenarios.append(scenario)
+                self.escenarios.append(escenario)
         
-        print(f"\n✓ {len(self.scenarios)} experimental scenarios generated")
+        print(f"\n✓ {len(self.escenarios)} escenarios experimentales generados")
         
-        return self.scenarios
+        return self.escenarios
     
-    def run_experiment(self, verbose=True):
+    def ejecutar_experimento(self, verbose=True):
         """
-        Execute the 9 scenarios of the factorial design.
+        Ejecuta los 9 escenarios del diseño factorial.
         
         Args:
-            verbose: If True, shows detailed progress
+            verbose: Si True, muestra progreso detallado
         """
         print("\n" + "="*80)
-        print("RUNNING FACTORIAL EXPERIMENT")
+        print("EJECUTANDO EXPERIMENTO FACTORIAL")
         print("="*80)
         
-        self.results = []
+        self.resultados = []
         
-        # Create silent Gurobi environment
+        # Crear ambiente Gurobi silencioso
         with gp.Env(empty=True) as env:
-            env.setParam('OutputFlag', 0)  # Suppress output
-            env.setParam('TimeLimit', 300)  # 5 minutes per scenario
+            env.setParam('OutputFlag', 0)  # Silenciar salida
+            env.setParam('TimeLimit', 300)  # 5 minutos por escenario
             env.start()
             
-            for i, scenario in enumerate(self.scenarios, 1):
+            for i, escenario in enumerate(self.escenarios, 1):
                 if verbose:
-                    print(f"\n[{i}/{len(self.scenarios)}] Scenario {scenario['id']}: " +
-                          f"β={scenario['beta_level']}, Capacity={scenario['capacity_level']}")
+                    print(f"\n[{i}/{len(self.escenarios)}] Escenario {escenario['id']}: " +
+                          f"β={escenario['beta_nivel']}, Capacidad={escenario['capacidad_nivel']}")
                 
-                # Modify data for this scenario
-                scenario_data = deepcopy(self.base_data)
-                scenario_data['parameters']['beta_1'] = scenario['beta_value']
-                scenario_data['parameters']['transport_capacity_per_period'] = scenario['capacity_value']
+                # Modificar datos para este escenario
+                data_escenario = deepcopy(self.data_base)
+                data_escenario['parameters']['beta_1'] = escenario['beta_valor']
+                data_escenario['parameters']['transport_capacity_per_period'] = escenario['capacidad_valor']
                 
-                # Save temporary data
-                temp_file = f'temp_scenario_{scenario["id"]}.json'
+                # Guardar datos temporales
+                temp_file = f'temp_escenario_{escenario["id"]}.json'
                 with open(temp_file, 'w', encoding='utf-8') as f:
-                    json.dump(scenario_data, f, indent=2)
+                    json.dump(data_escenario, f, indent=2)
                 
-                # Run optimization
+                # Ejecutar optimización
                 try:
                     with FoodDonationOptimizer(env) as optimizer:
                         optimizer.load_data_from_json(temp_file)
@@ -615,451 +636,474 @@ class FactorialExperiment:
                         if status == GRB.OPTIMAL:
                             metrics = optimizer.get_metrics()
                             
-                            result = {
-                                **scenario,
+                            resultado = {
+                                **escenario,
                                 **metrics,
                                 'status': 'OPTIMAL'
                             }
                             
                             if verbose:
-                                print(f"    ✓ Benefit: ${metrics['objetivo']:,.2f}")
-                                print(f"    ✓ Compliance: {metrics['tasa_cumplimiento']:.2f}%")
-                                print(f"    ✓ Outsourcing: {metrics['pct_subcontratacion']:.2f}%")
+                                print(f"    ✓ Beneficio: ${metrics['objetivo']:,.2f}")
+                                print(f"    ✓ Cumplimiento: {metrics['tasa_cumplimiento']:.2f}%")
+                                print(f"    ✓ Subcontratación: {metrics['pct_subcontratacion']:.2f}%")
                         else:
-                            result = {
-                                **scenario,
+                            resultado = {
+                                **escenario,
                                 'status': 'INFEASIBLE'
                             }
                             if verbose:
-                                print(f"    ✗ Infeasible model")
+                                print(f"    ✗ Modelo infactible")
                     
-                    self.results.append(result)
+                    self.resultados.append(resultado)
                 
                 except Exception as e:
                     print(f"    ✗ Error: {e}")
-                    result = {
-                        **scenario,
+                    resultado = {
+                        **escenario,
                         'status': 'ERROR',
                         'error': str(e)
                     }
-                    self.results.append(result)
+                    self.resultados.append(resultado)
                 
                 finally:
-                    # Clean up temporary file
+                    # Limpiar archivo temporal
                     if os.path.exists(temp_file):
                         os.remove(temp_file)
         
         print("\n" + "="*80)
-        print("EXPERIMENT COMPLETED")
+        print("EXPERIMENTO COMPLETADO")
         print("="*80)
-        print(f"✓ {len([r for r in self.results if r.get('status') == 'OPTIMAL'])} scenarios solved optimally")
-        print(f"✗ {len([r for r in self.results if r.get('status') != 'OPTIMAL'])} scenarios with issues")
+        print(f"✓ {len([r for r in self.resultados if r.get('status') == 'OPTIMAL'])} escenarios resueltos óptimamente")
+        print(f"✗ {len([r for r in self.resultados if r.get('status') != 'OPTIMAL'])} escenarios con problemas")
     
-    def create_results_dataframe(self):
+    def crear_dataframe_resultados(self):
         """
-        Convert results to DataFrame for analysis.
+        Convierte resultados a DataFrame para análisis.
         """
-        df = pd.DataFrame(self.results)
+        df = pd.DataFrame(self.resultados)
         
-        # Filter only optimal results
-        df_opt = df[df['status'] == 'OPTIMAL'].copy()
+        # Filtrar solo resultados óptimos
+        df_optimo = df[df['status'] == 'OPTIMAL'].copy()
         
-        # Order by levels
-        beta_order = ['Low', 'Medium', 'High']
-        cap_order = ['Limited', 'Standard', 'Expanded']
+        # Ordenar por niveles
+        orden_beta = ['Bajo', 'Medio', 'Alto']
+        orden_cap = ['Limitada', 'Estándar', 'Expandida']
         
-        df_opt['beta_level'] = pd.Categorical(df_opt['beta_level'], categories=beta_order, ordered=True)
-        df_opt['capacity_level'] = pd.Categorical(df_opt['capacity_level'], categories=cap_order, ordered=True)
+        df_optimo['beta_nivel'] = pd.Categorical(df_optimo['beta_nivel'], categories=orden_beta, ordered=True)
+        df_optimo['capacidad_nivel'] = pd.Categorical(df_optimo['capacidad_nivel'], categories=orden_cap, ordered=True)
         
-        df_opt = df_opt.sort_values(['beta_level', 'capacity_level'])
+        df_optimo = df_optimo.sort_values(['beta_nivel', 'capacidad_nivel'])
         
-        self.results_df = df_opt
-        return df_opt
+        self.df_resultados = df_optimo
+        return df_optimo
     
-    def calculate_sum_of_squares(self, response_var='objetivo'):
+    def calcular_suma_cuadrados(self, variable_respuesta='objetivo'):
         """
-        Calculate sum of squares decomposition for ANOVA.
+        Calcula la descomposición de suma de cuadrados para ANOVA.
         
         Args:
-            response_var: Variable to analyze ('objetivo', 'tasa_cumplimiento', 'pct_subcontratacion')
+            variable_respuesta: Variable a analizar ('objetivo', 'tasa_cumplimiento', 'pct_subcontratacion')
         
         Returns:
-            dict: Sum of squares and eta squared
+            dict: Suma de cuadrados y eta cuadrado
         """
-        df = self.results_df
+        df = self.df_resultados
         
-        # Grand mean
-        grand_mean = df[response_var].mean()
+        # Gran media
+        gran_media = df[variable_respuesta].mean()
         
-        # Total sum of squares
-        SS_total = ((df[response_var] - grand_mean) ** 2).sum()
+        # Suma total de cuadrados
+        SS_total = ((df[variable_respuesta] - gran_media) ** 2).sum()
         
-        # Main effect of β
-        means_beta = df.groupby('beta_level')[response_var].mean()
-        n_per_beta = df.groupby('beta_level').size()
-        SS_beta = sum(n_per_beta * (means_beta - grand_mean) ** 2)
+        # Efecto principal de β
+        medias_beta = df.groupby('beta_nivel')[variable_respuesta].mean()
+        n_por_beta = df.groupby('beta_nivel').size()
+        SS_beta = sum(n_por_beta * (medias_beta - gran_media) ** 2)
         
-        # Main effect of Capacity
-        means_cap = df.groupby('capacity_level')[response_var].mean()
-        n_per_cap = df.groupby('capacity_level').size()
-        SS_cap = sum(n_per_cap * (means_cap - grand_mean) ** 2)
+        # Efecto principal de Capacidad
+        medias_cap = df.groupby('capacidad_nivel')[variable_respuesta].mean()
+        n_por_cap = df.groupby('capacidad_nivel').size()
+        SS_cap = sum(n_por_cap * (medias_cap - gran_media) ** 2)
         
-        # Interaction effect
-        means_interaction = df.groupby(['beta_level', 'capacity_level'])[response_var].mean()
+        # Efecto de interacción
+        medias_interaccion = df.groupby(['beta_nivel', 'capacidad_nivel'])[variable_respuesta].mean()
         
-        SS_interaction = 0
-        for (beta_lvl, cap_lvl), cell_mean in means_interaction.items():
-            expected_effect = means_beta[beta_lvl] + means_cap[cap_lvl] - grand_mean
-            SS_interaction += (cell_mean - expected_effect) ** 2
+        SS_interaccion = 0
+        for (beta_niv, cap_niv), media_celda in medias_interaccion.items():
+            efecto_esperado = medias_beta[beta_niv] + medias_cap[cap_niv] - gran_media
+            SS_interaccion += (media_celda - efecto_esperado) ** 2
         
-        # Residual (in this deterministic case, it should be 0)
-        SS_residual = SS_total - SS_beta - SS_cap - SS_interaction
+        # Residuales (en este caso determinístico, debería ser 0)
+        SS_residual = SS_total - SS_beta - SS_cap - SS_interaccion
         
-        # Eta squared (effect size)
+        # Eta cuadrado (tamaño del efecto)
         eta2_beta = SS_beta / SS_total if SS_total > 0 else 0
         eta2_cap = SS_cap / SS_total if SS_total > 0 else 0
-        eta2_interaction = SS_interaction / SS_total if SS_total > 0 else 0
+        eta2_interaccion = SS_interaccion / SS_total if SS_total > 0 else 0
         
-        results = {
+        resultados = {
             'SS_total': SS_total,
             'SS_beta': SS_beta,
-            'SS_capacity': SS_cap,
-            'SS_interaction': SS_interaction,
+            'SS_capacidad': SS_cap,
+            'SS_interaccion': SS_interaccion,
             'SS_residual': SS_residual,
             'eta2_beta': eta2_beta,
-            'eta2_capacity': eta2_cap,
-            'eta2_interaction': eta2_interaction
+            'eta2_capacidad': eta2_cap,
+            'eta2_interaccion': eta2_interaccion
         }
         
-        return results
+        return resultados
     
-    def generate_interaction_plots(self, output_file='interaction_plots.png'):
+    def generar_graficos_interaccion(self, output_file='graficos_interaccion.png'):
         """
-        Generate interaction plots for the three response variables.
+        Genera gráficos de interacción para las tres variables de respuesta.
+        AHORA CON ETIQUETAS EN INGLÉS.
         """
-        fig, axes = plt.subplots(1, 3, figsize=(18, 5))
-        
-        variables = [
-            ('objetivo', 'Total Net Benefit ($)', 'objetivo'),
-            ('tasa_cumplimiento', 'Compliance Rate (%)', 'tasa_cumplimiento'),
-            ('pct_subcontratacion', 'Outsourcing Percentage (%)', 'pct_subcontratacion')
+        from matplotlib.ticker import FuncFormatter
+
+        df = self.df_resultados.copy()
+        # Beneficio en miles de USD (COP 4,052.86 por USD)
+        df['beneficio_usd_miles'] = df['objetivo'] / COP_PER_USD / 1000.0
+
+        orden_beta = ['Bajo', 'Medio', 'Alto']
+        orden_cap = ['Limitada', 'Estándar', 'Expandida']
+        valores_beta = df.groupby('beta_nivel')['beta_valor'].first()
+        valores_cap = df.groupby('capacidad_nivel')['capacidad_valor'].first()
+        nombre_beta = {'Bajo': 'low', 'Medio': 'medium', 'Alto': 'high'}
+        nombre_cap = {'Limitada': 'Limited', 'Estándar': 'Standard', 'Expandida': 'Expanded'}
+
+        # Tres tonos de azul (claro -> oscuro) y marcadores distintos. Los marcadores
+        # se dibujan de mayor a menor para que se vean aunque las líneas coincidan.
+        estilo = {
+            'Bajo':  dict(color='#8fbcef', marker='o', markersize=12, linestyle='-',  zorder=3),
+            'Medio': dict(color='#2f7fd8', marker='s', markersize=8.5, linestyle='--', zorder=4),
+            'Alto':  dict(color='#0b2f66', marker='^', markersize=7,  linestyle=':',  zorder=5),
+        }
+
+        paneles = [
+            ('Net benefit', 'Net benefit (USD thousands)', 'beneficio_usd_miles'),
+            ('Compliance rate', 'Compliance rate (%)', 'tasa_cumplimiento'),
+            ('Outsourcing', 'Outsourcing (% of available food)', 'pct_subcontratacion'),
         ]
-        
-        colors = {'Low': 'blue', 'Medium': 'orange', 'High': 'red'}
-        markers = {'Low': 'o', 'Medium': 's', 'High': '^'}
-        
-        for ax, (var_label, ylabel, var_col) in zip(axes, variables):
-            # Prepare data for the plot
-            for beta_level in ['Low', 'Medium', 'High']:
-                data_beta = self.results_df[self.results_df['beta_level'] == beta_level]
-                
-                x_pos = {'Limited': 0, 'Standard': 1, 'Expanded': 2}
-                x_vals = [x_pos[cap] for cap in data_beta['capacity_level']]
-                y_vals = data_beta[var_col].values
-                
-                ax.plot(x_vals, y_vals, 
-                       marker=markers[beta_level], 
-                       color=colors[beta_level],
-                       linewidth=2,
-                       markersize=10,
-                       label=f'β {beta_level}')
-            
-            ax.set_xlabel('Transport Capacity', fontsize=12, fontweight='bold')
-            ax.set_ylabel(ylabel, fontsize=12, fontweight='bold')
-            ax.set_xticks([0, 1, 2])
-            ax.set_xticklabels(['Limited\n(10%)', 'Standard\n(100%)', 'Expanded\n(400%)'])
-            ax.legend(loc='best', fontsize=10)
-            ax.grid(True, alpha=0.3)
-            ax.set_title(f'{var_label}', fontsize=13, fontweight='bold')
-        
-        plt.tight_layout()
-        plt.savefig(output_file, dpi=300, bbox_inches='tight')
+
+        plt.rcParams.update({'font.size': 10, 'font.family': 'DejaVu Sans'})
+        cm = 1 / 2.54
+        fig, axes = plt.subplots(3, 1, figsize=(16 * cm, 19 * cm), sharex=True)
+
+        for ax, (titulo, ylabel, col) in zip(axes, paneles):
+            for b in orden_beta:
+                d = df[df['beta_nivel'] == b].set_index('capacidad_nivel').loc[orden_cap]
+                ax.plot(range(3), d[col].values, linewidth=1.8,
+                        markeredgecolor='white', markeredgewidth=0.8,
+                        label=f"β {nombre_beta[b]} ({valores_beta[b]:g})", **estilo[b])
+            ax.set_title(titulo, fontsize=11, fontweight='bold', loc='left')
+            ax.set_ylabel(ylabel, fontsize=10)
+            ax.set_ylim(bottom=0, top=ax.get_ylim()[1] * 1.08)
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+            ax.tick_params(labelsize=10)
+            ax.grid(True, axis='y', color='#dddddd', linewidth=0.6)
+            ax.set_axisbelow(True)
+            for s in ('top', 'right'):
+                ax.spines[s].set_visible(False)
+
+        axes[-1].set_xticks(range(3))
+        axes[-1].set_xticklabels([f"{nombre_cap[c]} ({valores_cap[c]:,.0f})" for c in orden_cap])
+        axes[-1].set_xlim(-0.3, 2.3)
+        axes[-1].set_xlabel('Transport capacity (kg/day)', fontsize=10)
+
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc='upper center', ncol=3, fontsize=10,
+                   frameon=False, bbox_to_anchor=(0.5, 1.0))
+        fig.tight_layout(rect=(0, 0, 1, 0.96))
+        fig.savefig(output_file, dpi=300)
+        plt.close(fig)
         print(f"\n✓ Interaction plots saved to: {output_file}")
         
         return fig
     
-    def calculate_elasticity_matrix(self):
+    def calcular_matriz_elasticidad(self):
         """
-        Calculate elasticity matrix: percentage increase in benefit
-        when going from Standard to Expanded capacity, under different β levels.
+        Calcula la matriz de elasticidad: incremento porcentual del beneficio
+        al pasar de capacidad Estándar a Expandida, bajo distintos niveles de β.
         """
         print("\n" + "="*80)
-        print("ELASTICITY / EFFECT MULTIPLIER MATRIX")
+        print("MATRIZ DE ELASTICIDAD / MULTIPLICADORES DE EFECTO")
         print("="*80)
-        print("\nPercentage increase in net benefit when expanding the fleet")
-        print("(from Standard Capacity to Expanded Capacity)")
+        print("\nIncremento porcentual del beneficio neto al expandir la flota")
+        print("(de Capacidad Estándar a Capacidad Expandida)")
         print("-"*80)
         
-        elasticities = {}
+        elasticidades = {}
         
-        for beta_level in ['Low', 'Medium', 'High']:
-            # Benefit with Standard capacity
-            obj_standard = self.results_df[
-                (self.results_df['beta_level'] == beta_level) &
-                (self.results_df['capacity_level'] == 'Standard')
+        for beta_nivel in ['Bajo', 'Medio', 'Alto']:
+            # Beneficio con capacidad Estándar
+            obj_estandar = self.df_resultados[
+                (self.df_resultados['beta_nivel'] == beta_nivel) &
+                (self.df_resultados['capacidad_nivel'] == 'Estándar')
             ]['objetivo'].values[0]
             
-            # Benefit with Expanded capacity
-            obj_expanded = self.results_df[
-                (self.results_df['beta_level'] == beta_level) &
-                (self.results_df['capacity_level'] == 'Expanded')
+            # Beneficio con capacidad Expandida
+            obj_expandida = self.df_resultados[
+                (self.df_resultados['beta_nivel'] == beta_nivel) &
+                (self.df_resultados['capacidad_nivel'] == 'Expandida')
             ]['objetivo'].values[0]
             
-            # Percentage increase
-            if obj_standard > 0:
-                increase_pct = ((obj_expanded - obj_standard) / obj_standard) * 100
+            # Incremento porcentual
+            if obj_estandar > 0:
+                incremento_pct = ((obj_expandida - obj_estandar) / obj_estandar) * 100
             else:
-                increase_pct = 0
+                incremento_pct = 0
             
-            elasticities[beta_level] = {
-                'obj_standard': obj_standard,
-                'obj_expanded': obj_expanded,
-                'absolute_increase': obj_expanded - obj_standard,
-                'percentage_increase': increase_pct
+            elasticidades[beta_nivel] = {
+                'obj_estandar': obj_estandar,
+                'obj_expandida': obj_expandida,
+                'incremento_absoluto': obj_expandida - obj_estandar,
+                'incremento_porcentual': incremento_pct
             }
             
-            print(f"\nβ {beta_level}:")
-            print(f"  Benefit (Standard Capacity):  ${obj_standard:>15,.2f}")
-            print(f"  Benefit (Expanded Capacity): ${obj_expanded:>15,.2f}")
-            print(f"  Absolute increase:             ${elasticities[beta_level]['absolute_increase']:>15,.2f}")
-            print(f"  Percentage increase:           {increase_pct:>15.2f}%")
+            print(f"\nβ {beta_nivel}:")
+            print(f"  Beneficio (Capacidad Estándar):  ${obj_estandar:>15,.2f}")
+            print(f"  Beneficio (Capacidad Expandida): ${obj_expandida:>15,.2f}")
+            print(f"  Incremento absoluto:             ${elasticidades[beta_nivel]['incremento_absoluto']:>15,.2f}")
+            print(f"  Incremento porcentual:           {incremento_pct:>15.2f}%")
         
-        # Comparative analysis
+        # Análisis comparativo
         print("\n" + "="*80)
-        print("COMPARATIVE ELASTICITY ANALYSIS")
+        print("ANÁLISIS COMPARATIVO DE ELASTICIDADES")
         print("="*80)
         
-        increases = [elasticities[level]['percentage_increase'] for level in ['Low', 'Medium', 'High']]
+        incrementos = [elasticidades[nivel]['incremento_porcentual'] for nivel in ['Bajo', 'Medio', 'Alto']]
         
-        if increases[2] > increases[0] * 1.5:  # If High is 50% larger than Low
-            print("\n✓ INTERACTION DETECTED:")
-            print("  The return on expanding the fleet is substantially higher when")
-            print("  tax incentives are high. Tax benefits act as a CATALYST for")
-            print("  investment in own capacity.")
+        if incrementos[2] > incrementos[0] * 1.5:  # Si Alto es 50% mayor que Bajo
+            print("\n✓ INTERACCIÓN DETECTADA:")
+            print("  El retorno de expandir la flota es sustancialmente mayor cuando")
+            print("  los incentivos fiscales son elevados. Los beneficios tributarios")
+            print("  actúan como CATALIZADOR para la inversión en capacidad propia.")
         else:
-            print("\n✓ ADDITIVE EFFECT:")
-            print("  The return on expanding the fleet is relatively constant")
-            print("  regardless of the level of tax incentive.")
+            print("\n✓ EFECTO ADITIVO:")
+            print("  El retorno de expandir la flota es relativamente constante")
+            print("  independientemente del nivel de incentivo fiscal.")
         
-        self.elasticities = elasticities
-        return elasticities
+        self.elasticidades = elasticidades
+        return elasticidades
     
-    def generate_full_report(self, output_file='factorial_experiment_report.txt'):
+    def generar_informe_completo(self, output_file='informe_experimento_factorial.txt'):
         """
-        Generate a full text report with all results.
+        Genera un informe de texto completo con todos los resultados.
         """
         with open(output_file, 'w', encoding='utf-8') as f:
             f.write("="*80 + "\n")
-            f.write("3² FACTORIAL EXPERIMENT REPORT - INTERACTION β × CAPACITY\n")
+            f.write("INFORME EXPERIMENTO FACTORIAL 3² - INTERACCIÓN β × CAPACIDAD\n")
             f.write("="*80 + "\n\n")
             
-            f.write("EXPERIMENTAL DESIGN\n")
+            f.write("DISEÑO EXPERIMENTAL\n")
             f.write("-"*80 + "\n")
-            f.write(f"Factor 1: Tax Benefit (β) - 3 levels\n")
-            f.write(f"Factor 2: Transport Capacity - 3 levels\n")
-            f.write(f"Total scenarios: {len(self.scenarios)}\n\n")
+            f.write(f"Factor 1: Beneficio Fiscal (β) - 3 niveles\n")
+            f.write(f"Factor 2: Capacidad de Transporte - 3 niveles\n")
+            f.write(f"Total de escenarios: {len(self.escenarios)}\n\n")
             
-            f.write("FACTORIAL LEVELS\n")
+            f.write("NIVELES FACTORIALES\n")
             f.write("-"*80 + "\n")
-            f.write("Tax Benefit (β):\n")
-            for level, value in self.beta_levels.items():
-                f.write(f"  {level}: {value:.4f}\n")
+            f.write("Beneficio Fiscal (β):\n")
+            for nivel, valor in self.niveles_beta.items():
+                f.write(f"  {nivel}: {valor:.4f}\n")
             
-            f.write("\nTransport Capacity:\n")
-            for level, value in self.capacity_levels.items():
-                f.write(f"  {level}: {value:.2f} kg\n")
+            f.write("\nCapacidad de Transporte:\n")
+            for nivel, valor in self.niveles_capacidad.items():
+                f.write(f"  {nivel}: {valor:.2f} kg\n")
             
             f.write("\n" + "="*80 + "\n")
-            f.write("RESULTS BY SCENARIO\n")
+            f.write("RESULTADOS POR ESCENARIO\n")
             f.write("="*80 + "\n\n")
             
-            for _, row in self.results_df.iterrows():
-                f.write(f"Scenario {row['id']}: β={row['beta_level']}, Cap={row['capacity_level']}\n")
-                f.write(f"  Net Benefit:           ${row['objetivo']:>15,.2f}\n")
-                f.write(f"  Compliance Rate:       {row['tasa_cumplimiento']:>15.2f}%\n")
-                f.write(f"  Outsourcing %:         {row['pct_subcontratacion']:>15.2f}%\n")
-                f.write(f"  Total Donated:         {row['total_donado']:>15,.2f} kg\n")
-                f.write(f"  Total Wasted:          {row['total_desperdiciado']:>15,.2f} kg\n\n")
+            for _, row in self.df_resultados.iterrows():
+                f.write(f"Escenario {row['id']}: β={row['beta_nivel']}, Cap={row['capacidad_nivel']}\n")
+                f.write(f"  Beneficio Neto:        ${row['objetivo']:>15,.2f}\n")
+                f.write(f"  Tasa Cumplimiento:     {row['tasa_cumplimiento']:>15.2f}%\n")
+                f.write(f"  % Subcontratación:     {row['pct_subcontratacion']:>15.2f}%\n")
+                f.write(f"  Total Donado:          {row['total_donado']:>15,.2f} kg\n")
+                f.write(f"  Total Desperdiciado:   {row['total_desperdiciado']:>15,.2f} kg\n\n")
             
             f.write("="*80 + "\n")
-            f.write("EFFECTS ANALYSIS (ETA SQUARED)\n")
+            f.write("ANÁLISIS DE EFECTOS (ETA CUADRADO)\n")
             f.write("="*80 + "\n\n")
             
             for var in ['objetivo', 'tasa_cumplimiento', 'pct_subcontratacion']:
-                ss = self.calculate_sum_of_squares(var)
+                ss = self.calcular_suma_cuadrados(var)
                 f.write(f"{var.upper().replace('_', ' ')}:\n")
                 f.write(f"  η² (β):              {ss['eta2_beta']:>10.4f} ({ss['eta2_beta']*100:.2f}%)\n")
-                f.write(f"  η² (Capacity):       {ss['eta2_capacity']:>10.4f} ({ss['eta2_capacity']*100:.2f}%)\n")
-                f.write(f"  η² (Interaction):    {ss['eta2_interaction']:>10.4f} ({ss['eta2_interaction']*100:.2f}%)\n\n")
+                f.write(f"  η² (Capacidad):      {ss['eta2_capacidad']:>10.4f} ({ss['eta2_capacidad']*100:.2f}%)\n")
+                f.write(f"  η² (Interacción):    {ss['eta2_interaccion']:>10.4f} ({ss['eta2_interaccion']*100:.2f}%)\n\n")
             
             f.write("="*80 + "\n")
-            f.write("ELASTICITY MATRIX\n")
+            f.write("MATRIZ DE ELASTICIDAD\n")
             f.write("="*80 + "\n\n")
             
-            for beta_level, data in self.elasticities.items():
-                f.write(f"β {beta_level}:\n")
-                f.write(f"  Increase when expanding fleet: {data['percentage_increase']:.2f}%\n\n")
+            for beta_nivel, datos in self.elasticidades.items():
+                f.write(f"β {beta_nivel}:\n")
+                f.write(f"  Incremento al expandir flota: {datos['incremento_porcentual']:.2f}%\n\n")
         
-        print(f"\n✓ Full report saved to: {output_file}")
+        print(f"\n✓ Informe completo guardado en: {output_file}")
     
-    def export_results_excel(self, output_file='factorial_experiment_results.xlsx'):
+    def exportar_resultados_excel(self, output_file='resultados_experimento.xlsx'):
         """
-        Export all results to an Excel file with multiple sheets.
+        Exporta todos los resultados a un archivo Excel con múltiples hojas.
         """
         with pd.ExcelWriter(output_file, engine='openpyxl') as writer:
-            # Sheet 1: Complete results
-            self.results_df.to_excel(writer, sheet_name='Results', index=False)
+            # Hoja 1: Resultados completos
+            self.df_resultados.to_excel(writer, sheet_name='Resultados', index=False)
             
-            # Sheet 2: Benefit matrix (pivot table)
-            pivot_benefit = self.results_df.pivot(
-                index='capacity_level',
-                columns='beta_level',
+            # Hoja 2: Matriz de beneficios (tabla pivote)
+            pivot_beneficio = self.df_resultados.pivot(
+                index='capacidad_nivel',
+                columns='beta_nivel',
                 values='objetivo'
             )
-            pivot_benefit.to_excel(writer, sheet_name='Net_Benefit')
+            pivot_beneficio.to_excel(writer, sheet_name='Beneficio_Neto')
             
-            # Sheet 3: Compliance matrix
-            pivot_compliance = self.results_df.pivot(
-                index='capacity_level',
-                columns='beta_level',
+            # Hoja 3: Matriz de cumplimiento
+            pivot_cumplimiento = self.df_resultados.pivot(
+                index='capacidad_nivel',
+                columns='beta_nivel',
                 values='tasa_cumplimiento'
             )
-            pivot_compliance.to_excel(writer, sheet_name='Compliance_Rate')
+            pivot_cumplimiento.to_excel(writer, sheet_name='Tasa_Cumplimiento')
             
-            # Sheet 4: Outsourcing matrix
-            pivot_outsource = self.results_df.pivot(
-                index='capacity_level',
-                columns='beta_level',
+            # Hoja 4: Matriz de subcontratación
+            pivot_subcontrat = self.df_resultados.pivot(
+                index='capacidad_nivel',
+                columns='beta_nivel',
                 values='pct_subcontratacion'
             )
-            pivot_outsource.to_excel(writer, sheet_name='Outsourcing_Pct')
+            pivot_subcontrat.to_excel(writer, sheet_name='Subcontratacion')
             
-            # Sheet 5: Eta squared
+            # Hoja 5: Eta cuadrado
             eta_data = []
             for var in ['objetivo', 'tasa_cumplimiento', 'pct_subcontratacion']:
-                ss = self.calculate_sum_of_squares(var)
+                ss = self.calcular_suma_cuadrados(var)
                 eta_data.append({
                     'Variable': var,
                     'η² Beta': ss['eta2_beta'],
-                    'η² Capacity': ss['eta2_capacity'],
-                    'η² Interaction': ss['eta2_interaction']
+                    'η² Capacidad': ss['eta2_capacidad'],
+                    'η² Interacción': ss['eta2_interaccion']
                 })
             
             df_eta = pd.DataFrame(eta_data)
-            df_eta.to_excel(writer, sheet_name='Eta_Squared', index=False)
+            df_eta.to_excel(writer, sheet_name='Eta_Cuadrado', index=False)
         
-        print(f"\n✓ Results exported to Excel: {output_file}")
+        print(f"\n✓ Resultados exportados a Excel: {output_file}")
 
 
 # ==============================================================================
-# MAIN FUNCTION
+# FUNCIÓN PRINCIPAL
 # ==============================================================================
 
 def main():
     """
-    Main function to run the complete factorial experiment.
+    Función principal para ejecutar el experimento factorial completo.
     """
     print("\n" + "="*80)
-    print(" " * 20 + "3² FACTORIAL EXPERIMENT")
-    print(" " * 10 + "Interaction: Tax Incentives × Transport Capacity")
+    print(" " * 20 + "EXPERIMENTO FACTORIAL 3²")
+    print(" " * 10 + "Interacción: Incentivos Fiscales × Capacidad de Transporte")
     print("="*80 + "\n")
     
-    # Check if data file exists
-    if not os.path.exists('instance_distance_exp.json'):
-        print("❌ ERROR: File 'instance_distance_exp.json' not found")
-        print("   Please ensure the data file is in the current directory.")
+    # Verificar que existe el archivo de datos
+    instance_file = os.path.join(INSTANCE_DIR, 'instance_distance_exp.json')
+    if not os.path.exists(instance_file):
+        print(f"❌ ERROR: No se encontró el archivo '{instance_file}'")
+        print("   Por favor, asegúrate de que el archivo de datos esté en el directorio actual.")
         return
     
-    # Create experiment
-    experiment = FactorialExperiment('instance_distance_exp.json')
+    # Crear experimento
+    experimento = ExperimentoFactorial(instance_file)
     
-    # Define factorial levels
-    experiment.define_factorial_levels()
+    # Definir niveles factoriales
+    experimento.definir_niveles_factoriales()
     
-    # Generate scenarios
-    experiment.generate_scenarios()
+    # Generar escenarios
+    experimento.generar_escenarios()
     
-    # Run experiment
-    print("\n⏳ Starting experiment execution...")
-    print("   (This may take several minutes)")
+    # Ejecutar experimento
+    print("\n⏳ Iniciando ejecución del experimento...")
+    print("   (Esto puede tomar varios minutos)")
     
     start_time = time.time()
-    experiment.run_experiment(verbose=True)
+    experimento.ejecutar_experimento(verbose=True)
     elapsed = time.time() - start_time
     
-    print(f"\n✓ Experiment completed in {elapsed/60:.2f} minutes")
+    print(f"\n✓ Experimento completado en {elapsed/60:.2f} minutos")
     
-    # Create results DataFrame
-    df_results = experiment.create_results_dataframe()
+    # Crear DataFrame de resultados
+    df_resultados = experimento.crear_dataframe_resultados()
     
     print("\n" + "="*80)
-    print("RESULTS SUMMARY")
+    print("RESUMEN DE RESULTADOS")
     print("="*80)
-    print(df_results[['beta_level', 'capacity_level', 'objetivo', 
+    print(df_resultados[['beta_nivel', 'capacidad_nivel', 'objetivo', 
                          'tasa_cumplimiento', 'pct_subcontratacion']].to_string(index=False))
     
-    # Sum of squares and eta squared analysis
+    # Análisis de suma de cuadrados y eta cuadrado
     print("\n" + "="*80)
-    print("EFFECTS ANALYSIS - ETA SQUARED (η²)")
+    print("ANÁLISIS DE EFECTOS - ETA CUADRADO (η²)")
     print("="*80)
     
-    for var_name, var_col in [('Net Benefit', 'objetivo'),
-                               ('Compliance Rate', 'tasa_cumplimiento'),
-                               ('Outsourcing %', 'pct_subcontratacion')]:
-        print(f"\n{var_name}:")
-        ss = experiment.calculate_sum_of_squares(var_col)
-        print(f"  η² (Tax Benefit):           {ss['eta2_beta']:.4f} ({ss['eta2_beta']*100:.2f}%)")
-        print(f"  η² (Transport Capacity):    {ss['eta2_capacity']:.4f} ({ss['eta2_capacity']*100:.2f}%)")
-        print(f"  η² (Interaction β×Cap):     {ss['eta2_interaction']:.4f} ({ss['eta2_interaction']*100:.2f}%)")
+    for var_nombre, var_col in [('Beneficio Neto', 'objetivo'),
+                                 ('Tasa de Cumplimiento', 'tasa_cumplimiento'),
+                                 ('% Subcontratación', 'pct_subcontratacion')]:
+        print(f"\n{var_nombre}:")
+        ss = experimento.calcular_suma_cuadrados(var_col)
+        print(f"  η² (Beneficio Fiscal):       {ss['eta2_beta']:.4f} ({ss['eta2_beta']*100:.2f}%)")
+        print(f"  η² (Capacidad Transporte):   {ss['eta2_capacidad']:.4f} ({ss['eta2_capacidad']*100:.2f}%)")
+        print(f"  η² (Interacción β×Cap):      {ss['eta2_interaccion']:.4f} ({ss['eta2_interaccion']*100:.2f}%)")
         
-        if ss['eta2_interaction'] > 0.10:
-            print(f"  → SIGNIFICANT INTERACTION DETECTED (η² > 10%)")
+        if ss['eta2_interaccion'] > 0.10:
+            print(f"  → INTERACCIÓN SIGNIFICATIVA DETECTADA (η² > 10%)")
     
-    # Generate interaction plots (English labels already)
+    # Generar gráficos de interacción (INGLÉS)
     print("\n" + "="*80)
-    print("GENERATING INTERACTION PLOTS")
+    print("GENERANDO GRÁFICOS DE INTERACCIÓN")
     print("="*80)
-    experiment.generate_interaction_plots('interaction_plots.png')
+    experimento.generar_graficos_interaccion('graficos_interaccion.png')
     
-    # Calculate elasticity matrix
-    experiment.calculate_elasticity_matrix()
+    # Calcular matriz de elasticidad
+    experimento.calcular_matriz_elasticidad()
     
-    # Generate full report
+    # Generar informe completo
     print("\n" + "="*80)
-    print("GENERATING REPORTS")
+    print("GENERANDO INFORMES")
     print("="*80)
-    experiment.generate_full_report('factorial_experiment_report.txt')
+    experimento.generar_informe_completo('informe_experimento_factorial.txt')
     
-    # Export to Excel
-    experiment.export_results_excel('factorial_experiment_results.xlsx')
+    # Exportar a Excel
+    experimento.exportar_resultados_excel('resultados_experimento_factorial.xlsx')
     
-    # Final summary
+    # Resumen final
     print("\n" + "="*80)
-    print("EXPERIMENT CONCLUSIONS")
+    print("CONCLUSIONES DEL EXPERIMENTO")
     print("="*80)
     
-    # Check for interaction
-    ss_obj = experiment.calculate_sum_of_squares('objetivo')
+    # Verificar si hay interacción
+    ss_obj = experimento.calcular_suma_cuadrados('objetivo')
     
-    if ss_obj['eta2_interaction'] > 0.15:
-        print("\n✓ ALTERNATIVE HYPOTHESIS CONFIRMED:")
-        print("  There is a significant interaction between tax benefit and")
-        print("  transport capacity. The economic value of expanding the fleet")
-        print("  increases when tax incentives are higher.")
-        print("\n  → Tax incentives act as a CATALYST for investment")
-        print("    in own logistics capacity.")
+    if ss_obj['eta2_interaccion'] > 0.15:
+        print("\n✓ HIPÓTESIS ALTERNATIVA CONFIRMADA:")
+        print("  Existe una interacción significativa entre el beneficio fiscal y")
+        print("  la capacidad de transporte. El valor económico de expandir la flota")
+        print("  aumenta cuando los incentivos fiscales son más elevados.")
+        print("\n  → Los incentivos fiscales actúan como CATALIZADOR para la inversión")
+        print("    en capacidad logística propia.")
     else:
-        print("\n✓ NULL HYPOTHESIS:")
-        print("  No strong interaction between factors was detected.")
-        print("  The effects are mainly additive.")
+        print("\n✓ HIPÓTESIS NULA:")
+        print("  No se detectó una interacción fuerte entre los factores.")
+        print("  Los efectos son principalmente aditivos.")
     
     print("\n" + "="*80)
-    print("GENERATED FILES:")
+    print("ARCHIVOS GENERADOS:")
     print("="*80)
-    print("  1. interaction_plots.png                - Interaction plots (English)")
-    print("  2. factorial_experiment_report.txt      - Full text report")
-    print("  3. factorial_experiment_results.xlsx    - Results in Excel")
-    print("\n✓ Experiment completed successfully")
+    print("  1. graficos_interaccion.png          - Gráficos de interacción (en inglés)")
+    print("  2. informe_experimento_factorial.txt - Informe completo en texto")
+    print("  3. resultados_experimento_factorial.xlsx - Resultados en Excel")
+    print("\n✓ Experimento completado exitosamente")
     print("="*80 + "\n")
 
 

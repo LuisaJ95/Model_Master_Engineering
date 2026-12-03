@@ -1,0 +1,11 @@
+gurobipy>=11.0     # needs a valid Gurobi license
+pandas
+numpy
+matplotlib
+seaborn
+scipy
+statsmodels
+scikit-learn
+tqdm
+openpyxl
+ipython

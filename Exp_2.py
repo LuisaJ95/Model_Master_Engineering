@@ -1,7 +1,7 @@
 # %% [markdown]
-# # 🧪 Experiment 2: Route Mix and Fleet Capacity Optimization
+# # 🧪 Experimento 2: Optimización de Mix de Rutas y Capacidad de Flota
 # 
-# Full 3² Factorial Design with 3 replicas (27 total runs)
+# Diseño Factorial Completo 3² con 3 réplicas (27 corridas totales)
 
 # %% [markdown]
 # ## 1️⃣ Import
@@ -21,9 +21,14 @@ from copy import deepcopy
 import warnings
 import os
 
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
+
 warnings.filterwarnings('ignore')
 
-# Import the model class (assuming it is in the same directory)
+# Importar la clase del modelo (asumiendo que está en el mismo directorio)
 from model_final import FoodDonationOptimizer
 
 print("✓ Libraries imported")
@@ -118,25 +123,25 @@ class ExperimentDesign:
         for req in data['requirements']:
             origin = req['origin_type']
             
-            # For direct: must have 'distance'
+            # Para directos: deben tener 'distance'
             if origin in ['Manufacturing', 'DistributionCenter']:
                 if 'distance' not in req:
                     if 'dist_indirect' in req:
                         req['distance'] = req['dist_indirect'] / 1.4
                     else:
-                        req['distance'] = 100.0  # default value (adjustable)
-                # If it has dist_indirect, remove it to avoid confusion
+                        req['distance'] = 100.0  # valor por defecto (ajustable)
+                # Si tiene dist_indirect, lo eliminamos para no confundir
                 if 'dist_indirect' in req:
                     del req['dist_indirect']
             
-            # For indirect (Client): must have 'dist_indirect'
+            # Para indirectos (Client): deben tener 'dist_indirect'
             elif origin == 'Client':
                 if 'dist_indirect' not in req:
                     if 'distance' in req:
                         req['dist_indirect'] = req['distance'] * 1.4
                     else:
-                        req['dist_indirect'] = 140.0  # default value
-                # Ensure they also have 'distance' (just in case)
+                        req['dist_indirect'] = 140.0  # valor por defecto
+                # Asegurar que también tengan 'distance' (por si acaso)
                 if 'distance' not in req:
                     req['distance'] = req['dist_indirect'] / 1.4
         
@@ -155,15 +160,15 @@ class ExperimentDesign:
         # Deep copy base data
         data = deepcopy(self.base_data)
         
-        # 1. Modify fleet capacity
+        # 1. Modificar capacidad de flota
         fleet_capacity = run_config['fleet_capacity']
         data['parameters']['transport_capacity_per_period'] = fleet_capacity
         
-        # 2. Reclassify requirements according to indirect percentage
+        # 2. Reclasificar requisiciones según porcentaje indirecto
         indirect_pct = run_config['indirect_percentage']
         data = self._reclassify_requirements(data, indirect_pct, run_config['replica'])
         
-        # 3. Ensure all required keys exist
+        # 3. Asegurar que todas las claves necesarias existan
         data = self._ensure_required_keys(data)
         
         return data
@@ -177,7 +182,7 @@ class ExperimentDesign:
         np.random.seed(seed * 1000 + indirect_pct)
         requirements = data['requirements']
         
-        # First, ensure all Clients have 'distance' (to use later)
+        # Primero, asegurar que todos los Client tengan 'distance' (para usarlo luego)
         for req in requirements:
             if req['origin_type'] == 'Client' and 'distance' not in req:
                 if 'dist_indirect' in req:
@@ -185,29 +190,29 @@ class ExperimentDesign:
                 else:
                     req['distance'] = 100.0  # default
         
-        # Select clients
+        # Seleccionar clientes
         clients = [r for r in requirements if r['origin_type'] == 'Client']
         n_total = len(clients)
         n_indirect = int(n_total * indirect_pct / 100)
         
-        # Randomly choose which ones will be indirect
+        # Elegir aleatoriamente cuáles serán indirectos
         np.random.shuffle(clients)
         indirect_ids = {req['id'] for req in clients[:n_indirect]}
         
-        # Reclassify
+        # Reclasificar
         for req in requirements:
             if req['origin_type'] == 'Client':
                 if req['id'] in indirect_ids:
-                    # Keep as indirect: ensure dist_indirect
+                    # Mantener como indirecto: asegurar dist_indirect
                     if 'dist_indirect' not in req:
                         req['dist_indirect'] = req['distance'] * 1.4
                 else:
-                    # Convert to direct
-                    req['origin_type'] = 'DistributionCenter'  # or 'Manufacturing'
-                    # Ensure it has 'distance' (it should already)
+                    # Convertir a directo
+                    req['origin_type'] = 'DistributionCenter'  # o 'Manufacturing'
+                    # Asegurar que tenga 'distance' (ya debería tenerlo)
                     if 'distance' not in req:
                         req['distance'] = req.get('dist_indirect', 100.0) / 1.4
-                    # Remove dist_indirect if it exists
+                    # Eliminar dist_indirect si existe
                     if 'dist_indirect' in req:
                         del req['dist_indirect']
         
@@ -284,7 +289,7 @@ class ExperimentDesign:
         print("="*80)
         
         total_runs = len(self.experimental_runs)
-        temp_files = []  # for cleanup later
+        temp_files = []  # para limpieza posterior
         
         for idx, run_config in enumerate(self.experimental_runs, 1):
             print(f"\n{'='*80}")
@@ -299,18 +304,17 @@ class ExperimentDesign:
             temp_files.append(temp_file)
             
             try:
-                # Create instance
+                # Crear instancia
                 instance_data = self._create_instance_for_run(run_config)
                 
-                # Save temporary file
+                # Guardar archivo temporal
                 with open(temp_file, 'w', encoding='utf-8') as f:
                     json.dump(instance_data, f, indent=2)
                 
-                # Solve with Gurobi
+                # Resolver con Gurobi
                 with gp.Env(empty=True) as env:
                     env.setParam('OutputFlag', 0)
                     env.setParam('TimeLimit', 300)
-                    env.setParam('MIPFocus', 1)
                     env.setParam('Threads', 4)
                     env.start()
                     
@@ -326,8 +330,7 @@ class ExperimentDesign:
                                     **run_config,
                                     **responses,
                                     'solve_time': time.time() - start_time,
-                                    'status': 'OPTIMAL' if status == GRB.OPTIMAL else 'TIME_LIMIT',
-                                    'gap': optimizer.model.MIPGap if status == GRB.TIME_LIMIT else 0
+                                    'status': 'OPTIMAL' if status == GRB.OPTIMAL else 'TIME_LIMIT'
                                 }
                                 self.results.append(result)
                                 
@@ -347,16 +350,16 @@ class ExperimentDesign:
                 print(f"\n❌ Error in run {idx}: {e}")
                 import traceback
                 traceback.print_exc()
-                # Optional: save the problematic JSON for debugging
+                # Opcional: guardar el JSON problemático para depuración
                 # with open(f"error_run_{run_config['run_id']}.json", 'w') as f:
                 #     json.dump(instance_data, f, indent=2)
         
-        # Clean up temporary files
+        # Limpiar archivos temporales
         for f in temp_files:
             if os.path.exists(f):
                 os.remove(f)
         
-        # Save results
+        # Guardar resultados
         if self.results:
             df = pd.DataFrame(self.results)
             df.to_csv(output_file, index=False)
@@ -369,7 +372,7 @@ class ExperimentDesign:
         """
         Perform statistical analysis and generate visualizations.
         """
-        # Load results
+        # Cargar resultados
         df = pd.read_csv(results_file)
         
         print("\n" + "="*80)
@@ -383,7 +386,7 @@ class ExperimentDesign:
     def _analyze_main_effects(self, df):
         """Analyze and plot main effects."""
         print("\n" + "-"*80)
-        print("1. MAIN EFFECTS ANALYSIS")
+        print("1. ANÁLISIS DE EFECTOS PRINCIPALES")
         print("-"*80)
         
         response_vars = ['Y1_net_benefit', 'Y2_fulfillment_rate', 'Y3_outsourcing_cost', 
@@ -401,7 +404,7 @@ class ExperimentDesign:
             for level, value in indirect_means.items():
                 print(f"    {level}%: {value:.2f}")
         
-        # Plots
+        # Gráficos
         fig, axes = plt.subplots(2, 5, figsize=(20, 8))
         fig.suptitle('Main Effects Plot', fontsize=16, fontweight='bold')
         
@@ -430,7 +433,7 @@ class ExperimentDesign:
     def _analyze_interactions(self, df):
         """Analyze and plot interaction effects."""
         print("\n" + "-"*80)
-        print("2. INTERACTION ANALYSIS")
+        print("2. ANÁLISIS DE INTERACCIONES")
         print("-"*80)
         
         response_vars = ['Y1_net_benefit', 'Y4_waste_rate', 'Y3_outsourcing_cost']
@@ -461,7 +464,7 @@ class ExperimentDesign:
     def _compare_scenarios(self, df):
         """Compare scenarios and identify optimal configuration."""
         print("\n" + "-"*80)
-        print("3. SCENARIO COMPARISON")
+        print("3. COMPARACIÓN DE ESCENARIOS")
         print("-"*80)
         
         config_summary = df.groupby(['fleet_capacity', 'indirect_percentage']).agg({
@@ -491,7 +494,7 @@ class ExperimentDesign:
         print(f"  Waste Rate: {best_config['Y4_waste_rate_mean']:.2f}% ± {best_config['Y4_waste_rate_std']:.2f}%")
         print(f"{'='*80}")
         
-        # 3D and contour plots
+        # Gráficos 3D y contorno
         fig = plt.figure(figsize=(12, 5))
         ax1 = fig.add_subplot(121, projection='3d')
         X = config_summary['fleet_capacity'].values
@@ -552,7 +555,7 @@ def main():
     print("="*80)
     
     # Initialize experiment
-    experiment = ExperimentDesign('instance_distance_exp.json')
+    experiment = ExperimentDesign(os.path.join(INSTANCE_DIR, 'instance_distance_exp.json'))
     
     # Display experimental matrix
     print("\nExperimental Matrix:")

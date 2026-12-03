@@ -12,6 +12,11 @@ import pandas as pd
 from datetime import datetime
 import os
 
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
+
 
 class FoodDonationOptimizer:
     """
@@ -65,7 +70,7 @@ class FoodDonationOptimizer:
     
     def load_data_from_json(self, json_file):
         """Load instance data from JSON file."""
-        self.instance_name = json_file
+        self.instance_name = os.path.basename(json_file)
         
         with open(json_file, 'r', encoding='utf-8') as f:
             data = json.load(f)
@@ -353,7 +358,6 @@ class FoodDonationOptimizer:
             'status': self.model.Status,
             'objective_value': self.model.ObjVal,
             'solve_time': self.model.Runtime,
-            'mip_gap': self.model.MIPGap if self.model.Status == GRB.TIME_LIMIT else 0,
             'num_variables': self.model.NumVars,
             'num_constraints': self.model.NumConstrs,
             'tax_benefit_products': 0,
@@ -463,6 +467,7 @@ def run_multi_instance_analysis():
         'instance_distance_2025_06.json',
         'instance_distance_2025_07.json'
     ]
+    instances = [os.path.join(INSTANCE_DIR, f) for f in instances]
     
     print("="*80)
     print("MULTI-INSTANCE FOOD DONATION OPTIMIZATION ANALYSIS")
@@ -479,7 +484,6 @@ def run_multi_instance_analysis():
         # Configure environment
         env.setParam('OutputFlag', 0)  # Suppress Gurobi output
         env.setParam('TimeLimit', 600)  # 10 minutes per instance
-        env.setParam('MIPFocus', 1)
         env.setParam('Presolve', 2)
         env.setParam('Threads', 0)
         env.start()
@@ -544,8 +548,7 @@ def run_multi_instance_analysis():
                             if metrics:
                                 metrics['elapsed_time'] = elapsed
                                 all_results.append(metrics)
-                                print(f"    - Best solution: ${metrics['objective_value']:,.2f}")
-                                print(f"    - Gap: {metrics['mip_gap']*100:.2f}%")
+                                print(f"    - Best solution (not proven optimal): ${metrics['objective_value']:,.2f}")
                         else:
                             failed_instances.append({
                                 'instance': instance_file,

@@ -7,6 +7,84 @@ import numpy as np
 from IPython.display import display, HTML
 import sys
 from copy import deepcopy
+import os
+
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
+
+import pandas as pd
+
+# ------------------------------------------------------------------------------
+# Objective components export (V2). One definition shared by validation 1 and 2.
+# ------------------------------------------------------------------------------
+COP_PER_USD = 4052.86
+MONEY_COLS = ['objective_value', 'tax_benefit_products', 'tax_benefit_transport',
+              'own_fleet_costs', 'outsourcing_costs', 'waste_penalty',
+              'components_sum', 'sum_check_diff']
+
+
+def compute_objective_components(opt):
+    """Objective components of a solved FoodDonationOptimizer, with the same
+    formulas as _set_objective. kg donated = deliveries to food banks (own fleet
+    + outsourced); indirect pickups are not counted again."""
+    c = {k: 0.0 for k in ['tax_benefit_products', 'tax_benefit_transport', 'own_fleet_costs',
+                          'outsourcing_costs', 'waste_penalty', 'kg_own_fleet_delivered',
+                          'kg_outsourced', 'kg_wasted', 'kg_available']}
+    for r in opt.R_direct:
+        req = opt._get_requirement_by_id(r)
+        c_prod = opt.product_costs.get(req['product'], 0)
+        dist = req['distance']
+        for t in range(req['release_date'], req['expiration_date'] + 1):
+            y, x = opt.y_deliv[r, t].X, opt.x_out[r, t].X
+            c['tax_benefit_products'] += opt.beta * c_prod * (y + x)
+            c['tax_benefit_transport'] += opt.beta * opt.c_trans * dist * (y + opt.alpha * x)
+            c['own_fleet_costs'] += opt.c_trans * dist * y
+            c['outsourcing_costs'] += opt.alpha * opt.c_trans * dist * x
+            c['kg_own_fleet_delivered'] += y
+            c['kg_outsourced'] += x
+    for r in opt.R_indirect:
+        req = opt._get_requirement_by_id(r)
+        c_prod = opt.product_costs.get(req['product'], 0)
+        dist = req['dist_indirect']
+        for t in range(req['release_date'] + 1, req['expiration_date'] + 1):
+            y = opt.y_deliv[r, t].X
+            c['tax_benefit_products'] += opt.beta * c_prod * y
+            c['tax_benefit_transport'] += opt.beta * opt.c_trans * dist * y
+            c['own_fleet_costs'] += opt.c_trans * dist * y
+            c['kg_own_fleet_delivered'] += y
+    for r in opt.R_direct + opt.R_indirect:
+        w = opt.w[r].X
+        c['waste_penalty'] += opt.pi * w
+        c['kg_wasted'] += w
+        c['kg_available'] += opt._get_requirement_by_id(r)['quantity']
+    c['kg_donated'] = c['kg_own_fleet_delivered'] + c['kg_outsourced']
+    c['donation_rate_pct'] = 100 * c['kg_donated'] / c['kg_available'] if c['kg_available'] else 0.0
+    c['objective_value'] = opt.model.ObjVal
+    c['components_sum'] = (c['tax_benefit_products'] + c['tax_benefit_transport']
+                           - c['own_fleet_costs'] - c['outsourcing_costs'] - c['waste_penalty'])
+    c['sum_check_diff'] = c['objective_value'] - c['components_sum']
+    c['sum_check_ok'] = abs(c['sum_check_diff']) <= 1e-6 * max(1.0, abs(c['objective_value']))
+    return c
+
+
+def export_components(rows, basename):
+    """Write the components of several runs to <basename>.csv/.xlsx, in COP and USD."""
+    df = pd.DataFrame(rows)
+    for col in MONEY_COLS:
+        df[f'{col}_usd'] = df[col] / COP_PER_USD
+    df = df.rename(columns={col: f'{col}_cop' for col in MONEY_COLS})
+    df['cop_per_usd'] = COP_PER_USD
+    df.to_csv(f'{basename}.csv', index=False, encoding='utf-8-sig')
+    df.to_excel(f'{basename}.xlsx', index=False)
+    ok = bool(df['sum_check_ok'].all())
+    print(f"\n✓ Objective components exported to {basename}.csv / .xlsx "
+          f"({len(df)} runs) - components sum to objective: {'YES' if ok else 'NO'}")
+    if not ok:
+        print(df.loc[~df['sum_check_ok'], ['run', 'objective_value_cop', 'components_sum_cop',
+                                           'sum_check_diff_cop']])
+    return df
 
 
 print("✓ Libraries imported")
@@ -478,12 +556,19 @@ def run_scenario(env, json_file, scenario_name, modifications=None):
         if status == GRB.OPTIMAL:
             print(f"\n✓ OPTIMAL solution found")
             metrics = optimizer.get_metrics()
-            
+
+            # V2: objective components; also fixes total_donated, which counted
+            # indirect requirements twice (pickup + delivery are both in total_own_fleet)
+            comp = compute_objective_components(optimizer)
+            metrics['components'] = comp
+            metrics['total_donated'] = comp['kg_donated']
+
             print(f"\nKey Metrics:")
             print(f"  Objective Value:      ${metrics['objective_value']:>15,.2f}")
             print(f"  Total Waste:          {metrics['total_waste']:>15,.2f} kg")
             print(f"  Total Outsourced:     {metrics['total_outsourced']:>15,.2f} kg")
-            print(f"  Total Own Fleet:      {metrics['total_own_fleet']:>15,.2f} kg")
+            print(f"  Own fleet kg moved:   {metrics['total_own_fleet']:>15,.2f} kg (pickups + deliveries)")
+            print(f"  Total Donated:        {metrics['total_donated']:>15,.2f} kg")
             print(f"  Max Fleet Usage:      {metrics['max_fleet_usage_pct']:>15,.1f} %")
             
             return {
@@ -664,7 +749,7 @@ def main():
     """Main execution function."""
     
     # Check if data file exists
-    json_file = 'instance_distance_exp.json'
+    json_file = os.path.join(INSTANCE_DIR, 'instance_distance_exp.json')
     try:
         with open(json_file, 'r') as f:
             pass
@@ -727,8 +812,18 @@ def main():
         
         with open('scenario1_results.json', 'w') as f:
             json.dump(results_summary, f, indent=2)
-        
+
         print("\n✓ Results saved to 'scenario1_results.json'")
+
+        # V2: objective components of both runs, in COP and USD
+        export_components([
+            {'validation': 1, 'run': 'Baseline', 'bank_capacity_factor': 1.0,
+             'transport_capacity_factor': 1.0, 'alpha_multiplier': 1.0,
+             **baseline_result['metrics']['components']},
+            {'validation': 1, 'run': 'Scenario 1 (insufficient infrastructure)',
+             'bank_capacity_factor': 0.10, 'transport_capacity_factor': 0.15, 'alpha_multiplier': 5.0,
+             **scenario1_result['metrics']['components']},
+        ], 'validation1_components')
         print("\n" + "="*80)
         print("SCENARIO 1 VALIDATION COMPLETE")
         print("="*80)
@@ -757,6 +852,12 @@ import pandas as pd
 import time
 from copy import deepcopy
 import sys
+import os
+
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
 
 
 class FoodDonationOptimizer:
@@ -1499,7 +1600,9 @@ class SensitivityAnalyzer:
                                 'own_fleet_costs': metrics['own_fleet_costs'],
                                 'outsourcing_costs': metrics['outsourcing_costs'],
                                 'waste_penalty': metrics['waste_penalty'],
-                                'expected': scenario['expected']
+                                'expected': scenario['expected'],
+                                # V2: same component definition as validation 1 and the base case
+                                'components': compute_objective_components(optimizer)
                             }
                             
                             self.results.append(result)
@@ -1624,7 +1727,7 @@ class SensitivityAnalyzer:
     def export_results(self, filename='sensitivity_results.csv'):
         """Export results to CSV file."""
         if self.results:
-            df = pd.DataFrame(self.results)
+            df = pd.DataFrame(self.results).drop(columns=['components'], errors='ignore')
             df.to_csv(filename, index=False)
             print(f"\n✓ Results exported to '{filename}'")
         else:
@@ -1643,7 +1746,7 @@ def main():
     
     try:
         # Create analyzer
-        analyzer = SensitivityAnalyzer('instance_distance_exp.json')
+        analyzer = SensitivityAnalyzer(os.path.join(INSTANCE_DIR, 'instance_distance_exp.json'))
         
         # Define scenarios
         analyzer.define_scenarios()
@@ -1656,7 +1759,15 @@ def main():
         
         # Export results
         analyzer.export_results('sensitivity_results.csv')
-        
+
+        # V2: objective components of the 12 runs, in COP and USD
+        export_components([
+            {'validation': 2, 'run': r['run'], 'incentive': r['incentive'], 'penalty': r['penalty'],
+             'cost_trans': r['cost_trans'], 'beta': r['beta'], 'pi': r['pi'], 'c_trans': r['c_trans'],
+             **r['components']}
+            for r in analyzer.results if 'components' in r
+        ], 'validation2_components')
+
         print("\n" + "=" * 100)
         print("ANALYSIS COMPLETE")
         print("=" * 100)

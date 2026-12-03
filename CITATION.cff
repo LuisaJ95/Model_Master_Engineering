@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "FoodDonationOptimizer"
+version: "v2.0.0"
+doi: 10.5281/zenodo.21782041
+license: CC-BY-4.0
+type: software
+repository-code: "https://github.com/LuisaJ95/Model_Master_Engineering"
+authors:
+  - family-names: "Jimenez Ramirez"
+    given-names: "Luisa Fernanda"
+    affiliation: "Universidad de Antioquia"
+keywords:
+  - food donation
+  - food waste
+  - linear programming
+  - supply chain optimization

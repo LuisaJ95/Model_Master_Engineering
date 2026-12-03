@@ -1,21 +1,21 @@
 # %%
 """
-EXPERIMENT 1: Full 2² Factorial Design
-Sensitivity of Profit to Operating Costs and Penalties
+EXPERIMENTO 1: Diseño Factorial Completo 2²
+Sensibilidad del Beneficio ante Costos Operativos y Penalizaciones
 
-Objective: Determine how transportation costs and waste penalties 
-affect system profitability, identifying whether a "substitution effect" exists.
+Objetivo: Determinar cómo el costo de transporte y la penalidad por desperdicio 
+afectan la rentabilidad del sistema, identificando si existe un "efecto de sustitución".
 
-Research question: To what extent does the interaction between own transportation 
-cost and food waste penalty condition system profitability?
+Pregunta de investigación: ¿En qué medida la interacción entre el costo de transporte 
+propio y la penalidad por desperdicio de alimento condiciona la rentabilidad del sistema?
 
-Factors:
-- Factor A: Own transportation cost (ctrans) - Low vs. High
-- Factor B: Destruction penalty (pi) - Low vs. High
+Factores:
+- Factor A: Costo de transporte propio (ctrans) - Bajo vs. Alto
+- Factor B: Penalidad por destrucción (pi) - Bajo vs. Alto
 
-Response Variables:
-- Y1: Total Net Benefit (Objective Function Z)
-- Y2: Total amount of food destroyed (wr)
+Variables de Respuesta:
+- Y1: Beneficio Neto Total (Función Objetivo Z)
+- Y2: Cantidad total de alimento destruido (wr)
 """
 
 import gurobipy as gp
@@ -28,6 +28,11 @@ import time
 from copy import deepcopy
 import sys
 import os
+
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
 
 
 class FoodDonationOptimizer:
@@ -372,27 +377,27 @@ class FoodDonationOptimizer:
 
 class FactorialExperiment:
     """
-    Class to run and analyze a full 2² factorial design.
+    Clase para ejecutar y analizar un diseño factorial completo 2².
     """
     
-    def __init__(self, instance_file, output_dir='experiment_results'):
+    def __init__(self, instance_file, output_dir='resultados_experimento'):
         """
-        Initialize the factorial experiment.
+        Inicializar el experimento factorial.
         
         Args:
-            instance_file: Path to the JSON file with instance data
-            output_dir: Directory to save the results
+            instance_file: Ruta al archivo JSON con los datos de la instancia
+            output_dir: Directorio para guardar los resultados
         """
         self.instance_file = instance_file
         self.output_dir = output_dir
         self.results = []
         self.results_df = None
 
-        # Create output directory if it does not exist
+        # Crear directorio de salida si no existe
         if not os.path.exists(output_dir):
             os.makedirs(output_dir)
 
-        # Load data from file to get base values for c_trans and pi
+        # Cargar datos del archivo para obtener valores base de c_trans y pi
         with open(instance_file, 'r', encoding='utf-8') as f:
             data = json.load(f)
         params = data.get('parameters', {})
@@ -401,92 +406,92 @@ class FactorialExperiment:
     
     def define_factor_levels(self):
         """
-        Define the factor levels for the experiment.
-        Factor A: Transportation cost (ctrans)
-        Factor B: Destruction penalty (pi)
-        """
-        # Use base values loaded from the file
+    Definir los niveles de los factores del experimento.
+    Factor A: Costo de transporte (ctrans)
+    Factor B: Penalidad por destrucción (pi)
+    """
+        # Usar los valores base cargados desde el archivo
         factor_levels = {
             'c_trans': {
-                'Low': self.base_c_trans * 0.10,   # 10% of base value
-                'High': self.base_c_trans * 3.0     # 300% of base value
+                'Bajo': self.base_c_trans * 0.10,   # 10% del valor base
+                'Alto': self.base_c_trans * 3.0     # 300% del valor base
             },
             'pi_penalty': {
-                'Low': self.base_pi * 0.10,
-                'High': self.base_pi * 3.0
+                'Bajo': self.base_pi * 0.10,
+                'Alto': self.base_pi * 3.0
             }
         }
         return factor_levels
     
     def run_experiment(self, replications=1, time_limit=300):
         """
-        Run the full 2² factorial design.
+        Ejecutar el diseño factorial completo 2².
         
         Args:
-            replications: Number of replications per treatment
-            time_limit: Time limit per run (seconds)
+            replications: Número de réplicas por tratamiento
+            time_limit: Límite de tiempo por corrida (segundos)
         """
         print("=" * 80)
-        print("EXPERIMENT 1: FULL 2² FACTORIAL DESIGN")
-        print("Sensitivity of Profit to Operating Costs and Penalties")
+        print("EXPERIMENTO 1: DISEÑO FACTORIAL COMPLETO 2²")
+        print("Sensibilidad del Beneficio ante Costos Operativos y Penalizaciones")
         print("=" * 80)
         
         factor_levels = self.define_factor_levels()
         
-        # Generate all factor combinations (2² = 4 treatments)
+        # Generar todas las combinaciones de factores (2² = 4 tratamientos)
         c_trans_levels = list(factor_levels['c_trans'].items())
         pi_levels = list(factor_levels['pi_penalty'].items())
         
         treatments = list(product(c_trans_levels, pi_levels))
         
-        print(f"\nNumber of treatments: {len(treatments)}")
-        print(f"Replications per treatment: {replications}")
-        print(f"Total runs: {len(treatments) * replications}")
-        print(f"Time limit per run: {time_limit}s")
+        print(f"\nNúmero de tratamientos: {len(treatments)}")
+        print(f"Réplicas por tratamiento: {replications}")
+        print(f"Total de corridas: {len(treatments) * replications}")
+        print(f"Límite de tiempo por corrida: {time_limit}s")
         
-        # Run each treatment
+        # Ejecutar cada tratamiento
         run_number = 1
         total_runs = len(treatments) * replications
         
         for (c_trans_label, c_trans_value), (pi_label, pi_value) in treatments:
             print(f"\n{'='*80}")
-            print(f"TREATMENT: ctrans={c_trans_label}, pi={pi_label}")
+            print(f"TRATAMIENTO: ctrans={c_trans_label}, pi={pi_label}")
             print(f"  c_trans = {c_trans_value} $/kg-km")
             print(f"  pi = {pi_value} $")
             print(f"{'='*80}")
             
             for rep in range(1, replications + 1):
-                print(f"\nRun {run_number}/{total_runs} (Replication {rep}/{replications})")
+                print(f"\nCorrida {run_number}/{total_runs} (Réplica {rep}/{replications})")
                 
                 start_time = time.time()
                 
-                # Create Gurobi environment
+                # Crear ambiente de Gurobi
                 with gp.Env(empty=True) as env:
-                    env.setParam('OutputFlag', 0)  # Suppress solver output
+                    env.setParam('OutputFlag', 0)  # Silenciar salida del solver
                     env.setParam('TimeLimit', time_limit)
                     env.start()
                     
-                    # Create and configure the optimizer
+                    # Crear y configurar el optimizador
                     with FoodDonationOptimizer(env) as optimizer:
                         try:
-                            # Load data
+                            # Cargar datos
                             optimizer.load_data_from_json(self.instance_file)
                             
-                            # Modify parameters according to the treatment
+                            # Modificar parámetros según el tratamiento
                             optimizer.c_trans = c_trans_value
                             optimizer.pi = pi_value
                             
-                            # Build and solve model
+                            # Construir y resolver modelo
                             optimizer.build_model()
                             status = optimizer.optimize()
                             
-                            # Extract results
+                            # Extraer resultados
                             results = optimizer.get_results()
                             
                             elapsed_time = time.time() - start_time
                             
                             if results is not None:
-                                # Store results
+                                # Almacenar resultados
                                 result_record = {
                                     'run': run_number,
                                     'replication': rep,
@@ -503,40 +508,40 @@ class FactorialExperiment:
                                 
                                 self.results.append(result_record)
                                 
-                                print(f"  ✓ Net Benefit (Y1): ${results['objective_value']:,.2f}")
-                                print(f"  ✓ Total Waste (Y2): {results['total_waste']:,.2f} kg")
-                                print(f"  ✓ Solution time: {elapsed_time:.2f}s")
+                                print(f"  ✓ Beneficio Neto (Y1): ${results['objective_value']:,.2f}")
+                                print(f"  ✓ Desperdicio Total (Y2): {results['total_waste']:,.2f} kg")
+                                print(f"  ✓ Tiempo de solución: {elapsed_time:.2f}s")
                             else:
-                                print(f"  ✗ No feasible solution found")
+                                print(f"  ✗ No se encontró solución factible")
                                 
                         except Exception as e:
                             print(f"  ✗ Error: {e}")
                 
                 run_number += 1
         
-        # Convert results to DataFrame
+        # Convertir resultados a DataFrame
         self.results_df = pd.DataFrame(self.results)
         
         print(f"\n{'='*80}")
-        print("EXPERIMENT COMPLETED")
+        print("EXPERIMENTO COMPLETADO")
         print(f"{'='*80}")
-        print(f"Total successful runs: {len(self.results)}/{total_runs}")
+        print(f"Total de corridas exitosas: {len(self.results)}/{total_runs}")
     
     def analyze_results(self):
         """
-        Analyze the results of the factorial experiment.
-        Calculate main effects and interactions.
+        Analizar los resultados del experimento factorial.
+        Calcular efectos principales e interacciones.
         """
         if self.results_df is None or len(self.results_df) == 0:
-            print("No results to analyze")
+            print("No hay resultados para analizar")
             return
         
         print(f"\n{'='*80}")
-        print("RESULTS ANALYSIS")
+        print("ANÁLISIS DE RESULTADOS")
         print(f"{'='*80}")
         
-        # Descriptive statistics by treatment
-        print("\n1. DESCRIPTIVE STATISTICS BY TREATMENT")
+        # Estadísticas descriptivas por tratamiento
+        print("\n1. ESTADÍSTICAS DESCRIPTIVAS POR TRATAMIENTO")
         print("-" * 80)
         
         grouped = self.results_df.groupby(['c_trans_level', 'pi_level']).agg({
@@ -546,17 +551,17 @@ class FactorialExperiment:
         
         print(grouped)
         
-        # Calculate main effects and interactions using -1, +1 coding
-        print("\n2. MAIN EFFECTS AND INTERACTIONS")
+        # Calcular efectos principales e interacciones usando codificación -1, +1
+        print("\n2. EFECTOS PRINCIPALES E INTERACCIONES")
         print("-" * 80)
         
-        # Encode factors: Low = -1, High = +1
+        # Codificar factores: Bajo = -1, Alto = +1
         df_coded = self.results_df.copy()
-        df_coded['A'] = df_coded['c_trans_level'].map({'Low': -1, 'High': 1})
-        df_coded['B'] = df_coded['pi_level'].map({'Low': -1, 'High': 1})
+        df_coded['A'] = df_coded['c_trans_level'].map({'Bajo': -1, 'Alto': 1})
+        df_coded['B'] = df_coded['pi_level'].map({'Bajo': -1, 'Alto': 1})
         df_coded['AB'] = df_coded['A'] * df_coded['B']
         
-        # Averages by factor level
+        # Promedios por nivel de factor
         mean_Y1_low_A = df_coded[df_coded['A'] == -1]['Y1_benefit'].mean()
         mean_Y1_high_A = df_coded[df_coded['A'] == 1]['Y1_benefit'].mean()
         mean_Y1_low_B = df_coded[df_coded['B'] == -1]['Y1_benefit'].mean()
@@ -567,14 +572,14 @@ class FactorialExperiment:
         mean_Y2_low_B = df_coded[df_coded['B'] == -1]['Y2_waste'].mean()
         mean_Y2_high_B = df_coded[df_coded['B'] == 1]['Y2_waste'].mean()
         
-        # Calculate main effects
+        # Calcular efectos principales
         effect_A_Y1 = mean_Y1_high_A - mean_Y1_low_A
         effect_B_Y1 = mean_Y1_high_B - mean_Y1_low_B
         
         effect_A_Y2 = mean_Y2_high_A - mean_Y2_low_A
         effect_B_Y2 = mean_Y2_high_B - mean_Y2_low_B
         
-        # Calculate AB interaction
+        # Calcular interacción AB
         mean_both_high = df_coded[(df_coded['A'] == 1) & (df_coded['B'] == 1)]['Y1_benefit'].mean()
         mean_both_low = df_coded[(df_coded['A'] == -1) & (df_coded['B'] == -1)]['Y1_benefit'].mean()
         mean_A_high_B_low = df_coded[(df_coded['A'] == 1) & (df_coded['B'] == -1)]['Y1_benefit'].mean()
@@ -589,202 +594,202 @@ class FactorialExperiment:
         
         interaction_AB_Y2 = ((mean_both_high_Y2 + mean_both_low_Y2) - (mean_A_high_B_low_Y2 + mean_A_low_B_high_Y2)) / 2
         
-        print("\nEffects on Y1 (Net Benefit):")
-        print(f"  Main Effect A (transport cost): {effect_A_Y1:,.2f}")
-        print(f"  Main Effect B (penalty): {effect_B_Y1:,.2f}")
-        print(f"  Interaction Effect AB: {interaction_AB_Y1:,.2f}")
+        print("\nEfectos sobre Y1 (Beneficio Neto):")
+        print(f"  Efecto Principal A (costo transporte): {effect_A_Y1:,.2f}")
+        print(f"  Efecto Principal B (penalidad): {effect_B_Y1:,.2f}")
+        print(f"  Efecto Interacción AB: {interaction_AB_Y1:,.2f}")
         
-        print("\nEffects on Y2 (Total Waste):")
-        print(f"  Main Effect A (transport cost): {effect_A_Y2:,.2f} kg")
-        print(f"  Main Effect B (penalty): {effect_B_Y2:,.2f} kg")
-        print(f"  Interaction Effect AB: {interaction_AB_Y2:,.2f} kg")
+        print("\nEfectos sobre Y2 (Desperdicio Total):")
+        print(f"  Efecto Principal A (costo transporte): {effect_A_Y2:,.2f} kg")
+        print(f"  Efecto Principal B (penalidad): {effect_B_Y2:,.2f} kg")
+        print(f"  Efecto Interacción AB: {interaction_AB_Y2:,.2f} kg")
         
-        # Interpretation
-        print("\n3. INTERPRETATION OF RESULTS")
+        # Interpretación
+        print("\n3. INTERPRETACIÓN DE RESULTADOS")
         print("-" * 80)
         
-        print("\nNet Benefit (Y1):")
+        print("\nBeneficio Neto (Y1):")
         if effect_A_Y1 < 0:
-            print(f"  • Increasing transport cost REDUCES benefit by ${abs(effect_A_Y1):,.2f}")
+            print(f"  • Aumentar el costo de transporte REDUCE el beneficio en ${abs(effect_A_Y1):,.2f}")
         else:
-            print(f"  • Increasing transport cost INCREASES benefit by ${effect_A_Y1:,.2f}")
+            print(f"  • Aumentar el costo de transporte AUMENTA el beneficio en ${effect_A_Y1:,.2f}")
         
         if effect_B_Y1 < 0:
-            print(f"  • Increasing penalty REDUCES benefit by ${abs(effect_B_Y1):,.2f}")
+            print(f"  • Aumentar la penalidad REDUCE el beneficio en ${abs(effect_B_Y1):,.2f}")
         else:
-            print(f"  • Increasing penalty INCREASES benefit by ${effect_B_Y1:,.2f}")
+            print(f"  • Aumentar la penalidad AUMENTA el beneficio en ${effect_B_Y1:,.2f}")
         
         if abs(interaction_AB_Y1) > 0.1 * max(abs(effect_A_Y1), abs(effect_B_Y1)):
-            print(f"  • There is a SIGNIFICANT interaction (AB = ${interaction_AB_Y1:,.2f})")
-            print("    The effect of one factor depends on the level of the other factor")
+            print(f"  • Existe INTERACCIÓN significativa (AB = ${interaction_AB_Y1:,.2f})")
+            print("    El efecto de un factor depende del nivel del otro factor")
         else:
-            print("  • There is no significant interaction between factors")
+            print("  • No hay interacción significativa entre los factores")
         
-        print("\nTotal Waste (Y2):")
+        print("\nDesperdicio Total (Y2):")
         if effect_A_Y2 < 0:
-            print(f"  • Increasing transport cost REDUCES waste by {abs(effect_A_Y2):,.2f} kg")
+            print(f"  • Aumentar el costo de transporte REDUCE el desperdicio en {abs(effect_A_Y2):,.2f} kg")
         else:
-            print(f"  • Increasing transport cost INCREASES waste by {effect_A_Y2:,.2f} kg")
+            print(f"  • Aumentar el costo de transporte AUMENTA el desperdicio en {effect_A_Y2:,.2f} kg")
         
         if effect_B_Y2 < 0:
-            print(f"  • Increasing penalty REDUCES waste by {abs(effect_B_Y2):,.2f} kg")
+            print(f"  • Aumentar la penalidad REDUCE el desperdicio en {abs(effect_B_Y2):,.2f} kg")
         else:
-            print(f"  • Increasing penalty INCREASES waste by {effect_B_Y2:,.2f} kg")
+            print(f"  • Aumentar la penalidad AUMENTA el desperdicio en {effect_B_Y2:,.2f} kg")
         
-        # Substitution analysis
-        print("\n4. SUBSTITUTION EFFECT ANALYSIS")
+        # Análisis de sustitución
+        print("\n4. ANÁLISIS DE EFECTO DE SUSTITUCIÓN")
         print("-" * 80)
         
-        # Compare extreme scenarios
+        # Comparar escenarios extremos
         scenario_low_trans_low_penalty = df_coded[(df_coded['A'] == -1) & (df_coded['B'] == -1)]['Y1_benefit'].mean()
         scenario_high_trans_low_penalty = df_coded[(df_coded['A'] == 1) & (df_coded['B'] == -1)]['Y1_benefit'].mean()
         scenario_low_trans_high_penalty = df_coded[(df_coded['A'] == -1) & (df_coded['B'] == 1)]['Y1_benefit'].mean()
         scenario_high_trans_high_penalty = df_coded[(df_coded['A'] == 1) & (df_coded['B'] == 1)]['Y1_benefit'].mean()
         
-        print(f"\nNet Benefit by Scenario:")
-        print(f"  • Low transport cost + Low penalty: ${scenario_low_trans_low_penalty:,.2f}")
-        print(f"  • High transport cost + Low penalty: ${scenario_high_trans_low_penalty:,.2f}")
-        print(f"  • Low transport cost + High penalty: ${scenario_low_trans_high_penalty:,.2f}")
-        print(f"  • High transport cost + High penalty: ${scenario_high_trans_high_penalty:,.2f}")
+        print(f"\nBeneficio Neto por Escenario:")
+        print(f"  • Bajo costo transporte + Baja penalidad: ${scenario_low_trans_low_penalty:,.2f}")
+        print(f"  • Alto costo transporte + Baja penalidad: ${scenario_high_trans_low_penalty:,.2f}")
+        print(f"  • Bajo costo transporte + Alta penalidad: ${scenario_low_trans_high_penalty:,.2f}")
+        print(f"  • Alto costo transporte + Alta penalidad: ${scenario_high_trans_high_penalty:,.2f}")
         
-        # Evaluate if a substitution effect exists
+        # Evaluar si existe efecto de sustitución
         trade_off_1 = scenario_high_trans_low_penalty - scenario_low_trans_high_penalty
         
-        print("\nDoes a substitution effect exist?")
+        print("\n¿Existe efecto de sustitución?")
         if trade_off_1 > 0:
-            print(f"  • YES: Paying high transport cost with low penalty is BETTER")
-            print(f"    than low transport cost with high penalty")
-            print(f"    Difference: ${trade_off_1:,.2f}")
+            print(f"  • SÍ: Pagar alto costo de transporte con baja penalidad es MEJOR")
+            print(f"    que bajo costo de transporte con alta penalidad")
+            print(f"    Diferencia: ${trade_off_1:,.2f}")
         else:
-            print(f"  • NO: Low transport cost with high penalty is BETTER")
-            print(f"    than high transport cost with low penalty")
-            print(f"    Difference: ${abs(trade_off_1):,.2f}")
+            print(f"  • NO: Bajo costo de transporte con alta penalidad es MEJOR")
+            print(f"    que alto costo de transporte con baja penalidad")
+            print(f"    Diferencia: ${abs(trade_off_1):,.2f}")
         
-        # Save analysis to file
-        analysis_file = f"{self.output_dir}/effects_analysis.txt"
+        # Guardar análisis en archivo
+        analysis_file = f"{self.output_dir}/analisis_efectos.txt"
         with open(analysis_file, 'w', encoding='utf-8') as f:
-            f.write("EFFECTS ANALYSIS - 2² FACTORIAL DESIGN\n")
+            f.write("ANÁLISIS DE EFECTOS - DISEÑO FACTORIAL 2²\n")
             f.write("=" * 80 + "\n\n")
-            f.write(f"Main Effect A (transport cost) on Y1: {effect_A_Y1:,.2f}\n")
-            f.write(f"Main Effect B (penalty) on Y1: {effect_B_Y1:,.2f}\n")
-            f.write(f"Interaction Effect AB on Y1: {interaction_AB_Y1:,.2f}\n\n")
-            f.write(f"Main Effect A (transport cost) on Y2: {effect_A_Y2:,.2f} kg\n")
-            f.write(f"Main Effect B (penalty) on Y2: {effect_B_Y2:,.2f} kg\n")
-            f.write(f"Interaction Effect AB on Y2: {interaction_AB_Y2:,.2f} kg\n")
+            f.write(f"Efecto Principal A (costo transporte) sobre Y1: {effect_A_Y1:,.2f}\n")
+            f.write(f"Efecto Principal B (penalidad) sobre Y1: {effect_B_Y1:,.2f}\n")
+            f.write(f"Efecto Interacción AB sobre Y1: {interaction_AB_Y1:,.2f}\n\n")
+            f.write(f"Efecto Principal A (costo transporte) sobre Y2: {effect_A_Y2:,.2f} kg\n")
+            f.write(f"Efecto Principal B (penalidad) sobre Y2: {effect_B_Y2:,.2f} kg\n")
+            f.write(f"Efecto Interacción AB sobre Y2: {interaction_AB_Y2:,.2f} kg\n")
         
-        print(f"\n✓ Analysis saved to: {analysis_file}")
+        print(f"\n✓ Análisis guardado en: {analysis_file}")
     
     def export_results(self):
         """
-        Export results to CSV and JSON files.
+        Exportar resultados a archivos CSV y JSON.
         """
         if self.results_df is None or len(self.results_df) == 0:
-            print("No results to export")
+            print("No hay resultados para exportar")
             return
         
         print(f"\n{'='*80}")
-        print("EXPORTING RESULTS")
+        print("EXPORTANDO RESULTADOS")
         print(f"{'='*80}")
         
-        # Export to CSV
-        csv_file = f"{self.output_dir}/experiment_results.csv"
+        # Exportar a CSV
+        csv_file = f"{self.output_dir}/resultados_experimento.csv"
         self.results_df.to_csv(csv_file, index=False, encoding='utf-8')
-        print(f"✓ Results exported to CSV: {csv_file}")
+        print(f"✓ Resultados exportados a CSV: {csv_file}")
         
-        # Export to JSON
-        json_file = f"{self.output_dir}/experiment_results.json"
+        # Exportar a JSON
+        json_file = f"{self.output_dir}/resultados_experimento.json"
         self.results_df.to_json(json_file, orient='records', indent=2)
-        print(f"✓ Results exported to JSON: {json_file}")
+        print(f"✓ Resultados exportados a JSON: {json_file}")
         
-        # Export statistical summary
+        # Exportar resumen estadístico
         summary = self.results_df.groupby(['c_trans_level', 'pi_level']).agg({
             'Y1_benefit': ['mean', 'std', 'min', 'max', 'count'],
             'Y2_waste': ['mean', 'std', 'min', 'max']
         }).round(2)
         
-        summary_file = f"{self.output_dir}/statistical_summary.csv"
+        summary_file = f"{self.output_dir}/resumen_estadistico.csv"
         summary.to_csv(summary_file, encoding='utf-8')
-        print(f"✓ Statistical summary exported: {summary_file}")
+        print(f"✓ Resumen estadístico exportado: {summary_file}")
     
     def generate_report(self):
         """
-        Generate a complete experiment report in Markdown format.
+        Generar un reporte completo del experimento en formato Markdown.
         """
         if self.results_df is None or len(self.results_df) == 0:
-            print("No results to generate report")
+            print("No hay resultados para generar reporte")
             return
         
         print(f"\n{'='*80}")
-        print("GENERATING REPORT")
+        print("GENERANDO REPORTE")
         print(f"{'='*80}")
         
-        report_file = f"{self.output_dir}/experiment_report.md"
+        report_file = f"{self.output_dir}/reporte_experimento.md"
         
         with open(report_file, 'w', encoding='utf-8') as f:
-            f.write("# EXPERIMENT 1: Full 2² Factorial Design\n\n")
-            f.write("## Sensitivity of Profit to Operating Costs and Penalties\n\n")
+            f.write("# EXPERIMENTO 1: Diseño Factorial Completo 2²\n\n")
+            f.write("## Sensibilidad del Beneficio ante Costos Operativos y Penalizaciones\n\n")
             
-            f.write("### 1. Experiment Objective\n\n")
-            f.write("To determine how transport costs and waste penalties ")
-            f.write("affect system profitability, identifying whether a \"substitution effect\" exists ")
-            f.write("where it is preferable to pay a high transport cost rather than incurring ")
-            f.write("destruction penalties.\n\n")
+            f.write("### 1. Objetivo del Experimento\n\n")
+            f.write("Determinar cómo el costo de transporte y la penalidad por desperdicio ")
+            f.write("afectan la rentabilidad del sistema, identificando si existe un \"efecto de sustitución\" ")
+            f.write("donde es preferible pagar un alto costo del transporte que incurrir en ")
+            f.write("penalidades por destrucción.\n\n")
             
-            f.write("### 2. Research Question\n\n")
-            f.write("To what extent does the interaction between own transportation ")
-            f.write("cost and food waste penalty condition the profitability of the donation ")
-            f.write("system? Is there a cost threshold where food destruction becomes ")
-            f.write("economically superior to transportation?\n\n")
+            f.write("### 2. Pregunta de Investigación\n\n")
+            f.write("¿En qué medida la interacción entre el costo de transporte propio y la ")
+            f.write("penalidad por desperdicio de alimento condiciona la rentabilidad del sistema ")
+            f.write("de donaciones? ¿Existe un umbral de costo donde la destrucción de alimentos ")
+            f.write("resulta económicamente superior al transporte?\n\n")
             
-            f.write("### 3. Experimental Design\n\n")
-            f.write("**Design Type:** Full 2² Factorial\n\n")
+            f.write("### 3. Diseño Experimental\n\n")
+            f.write("**Tipo de Diseño:** Factorial Completo 2²\n\n")
             
-            f.write("**Factors and Levels:**\n\n")
+            f.write("**Factores y Niveles:**\n\n")
             factor_levels = self.define_factor_levels()
-            f.write(f"- **Factor A (Transportation cost):**\n")
-            f.write(f"  - Low: {factor_levels['c_trans']['Low']} $/kg-km\n")
-            f.write(f"  - High: {factor_levels['c_trans']['High']} $/kg-km\n\n")
-            f.write(f"- **Factor B (Destruction penalty):**\n")
-            f.write(f"  - Low: {factor_levels['pi_penalty']['Low']} $ (marginal cost)\n")
-            f.write(f"  - High: {factor_levels['pi_penalty']['High']} $ (punitive cost)\n\n")
+            f.write(f"- **Factor A (Costo de transporte):**\n")
+            f.write(f"  - Bajo: {factor_levels['c_trans']['Bajo']} $/kg-km\n")
+            f.write(f"  - Alto: {factor_levels['c_trans']['Alto']} $/kg-km\n\n")
+            f.write(f"- **Factor B (Penalidad por destrucción):**\n")
+            f.write(f"  - Bajo: {factor_levels['pi_penalty']['Bajo']} $ (costo marginal)\n")
+            f.write(f"  - Alto: {factor_levels['pi_penalty']['Alto']} $ (costo punitivo)\n\n")
             
-            f.write("**Response Variables:**\n\n")
-            f.write("- **Y1:** Total Net Benefit (Objective Function Z)\n")
-            f.write("- **Y2:** Total amount of food destroyed (kg)\n\n")
+            f.write("**Variables de Respuesta:**\n\n")
+            f.write("- **Y1:** Beneficio Neto Total (Función Objetivo Z)\n")
+            f.write("- **Y2:** Cantidad total de alimento destruido (kg)\n\n")
             
-            f.write("**Scenario:**\n\n")
-            f.write("- 30-day operation\n")
-            f.write("- Constant demand from direct and indirect requirements\n")
-            f.write("- Tax incentives at medium level (β = 0.35)\n")
-            f.write("- Food Bank capacities at 100%\n")
-            f.write("- Origins evenly distributed between factories (M) and clients (C)\n\n")
+            f.write("**Escenario:**\n\n")
+            f.write("- Operación de 30 días\n")
+            f.write("- Demanda constante de requerimientos directos e indirectos\n")
+            f.write("- Incentivos fiscales en nivel medio (β = 0.35)\n")
+            f.write("- Capacidades de Bancos de Alimentos al 100%\n")
+            f.write("- Orígenes distribuidos equitativamente entre fábricas (M) y clientes (C)\n\n")
             
-            f.write("### 4. Results\n\n")
+            f.write("### 4. Resultados\n\n")
             
-            # Table of average results
+            # Tabla de resultados promedio
             grouped = self.results_df.groupby(['c_trans_level', 'pi_level']).agg({
                 'Y1_benefit': ['mean', 'std'],
                 'Y2_waste': ['mean', 'std']
             }).round(2)
             
-            f.write("#### Table 1: Average Results by Treatment\n\n")
-            f.write("| Trans. Cost | Penalty | Net Benefit (Y1) | Std. Dev. | Waste (Y2) | Std. Dev. |\n")
-            f.write("|-------------|---------|------------------|-----------|------------|-----------|\n")
+            f.write("#### Tabla 1: Resultados Promedio por Tratamiento\n\n")
+            f.write("| Costo Trans. | Penalidad | Beneficio Neto (Y1) | Desv. Std. | Desperdicio (Y2) | Desv. Std. |\n")
+            f.write("|--------------|-----------|---------------------|------------|------------------|------------|\n")
             
             for idx, row in grouped.iterrows():
                 c_trans_level, pi_level = idx
-                f.write(f"| {c_trans_level:11} | {pi_level:7} | ")
-                f.write(f"${row[('Y1_benefit', 'mean')]:>16,.2f} | ")
+                f.write(f"| {c_trans_level:12} | {pi_level:9} | ")
+                f.write(f"${row[('Y1_benefit', 'mean')]:>17,.2f} | ")
                 f.write(f"${row[('Y1_benefit', 'std')]:>9,.2f} | ")
-                f.write(f"{row[('Y2_waste', 'mean')]:>10,.2f} | ")
+                f.write(f"{row[('Y2_waste', 'mean')]:>15,.2f} | ")
                 f.write(f"{row[('Y2_waste', 'std')]:>9,.2f} |\n")
             
             f.write("\n")
             
-            # Calculate effects
+            # Calcular efectos
             df_coded = self.results_df.copy()
-            df_coded['A'] = df_coded['c_trans_level'].map({'Low': -1, 'High': 1})
-            df_coded['B'] = df_coded['pi_level'].map({'Low': -1, 'High': 1})
+            df_coded['A'] = df_coded['c_trans_level'].map({'Bajo': -1, 'Alto': 1})
+            df_coded['B'] = df_coded['pi_level'].map({'Bajo': -1, 'Alto': 1})
             
             mean_Y1_low_A = df_coded[df_coded['A'] == -1]['Y1_benefit'].mean()
             mean_Y1_high_A = df_coded[df_coded['A'] == 1]['Y1_benefit'].mean()
@@ -802,89 +807,89 @@ class FactorialExperiment:
             effect_A_Y2 = mean_Y2_high_A - mean_Y2_low_A
             effect_B_Y2 = mean_Y2_high_B - mean_Y2_low_B
             
-            f.write("#### Table 2: Main Effects\n\n")
-            f.write("| Factor | Effect on Y1 (Benefit) | Effect on Y2 (Waste) |\n")
-            f.write("|--------|-------------------------|----------------------|\n")
-            f.write(f"| Factor A (Trans. Cost) | ${effect_A_Y1:>22,.2f} | {effect_A_Y2:>20,.2f} kg |\n")
-            f.write(f"| Factor B (Penalty)     | ${effect_B_Y1:>22,.2f} | {effect_B_Y2:>20,.2f} kg |\n")
+            f.write("#### Tabla 2: Efectos Principales\n\n")
+            f.write("| Factor | Efecto sobre Y1 (Beneficio) | Efecto sobre Y2 (Desperdicio) |\n")
+            f.write("|--------|------------------------------|-------------------------------|\n")
+            f.write(f"| Factor A (Costo Trans.) | ${effect_A_Y1:>25,.2f} | {effect_A_Y2:>28,.2f} kg |\n")
+            f.write(f"| Factor B (Penalidad)    | ${effect_B_Y1:>25,.2f} | {effect_B_Y2:>28,.2f} kg |\n")
             
             f.write("\n")
             
-            f.write("### 5. Conclusions\n\n")
+            f.write("### 5. Conclusiones\n\n")
             
             if effect_A_Y1 < 0:
-                f.write(f"1. **Effect of transport cost:** Increasing transport cost ")
-                f.write(f"reduces net benefit by **${abs(effect_A_Y1):,.2f}**. ")
-                f.write("This indicates that higher transport costs decrease system profitability.\n\n")
+                f.write(f"1. **Efecto del costo de transporte:** Aumentar el costo de transporte ")
+                f.write(f"reduce el beneficio neto en **${abs(effect_A_Y1):,.2f}**. ")
+                f.write("Esto indica que costos de transporte más altos disminuyen la rentabilidad del sistema.\n\n")
             
             if effect_B_Y1 < 0:
-                f.write(f"2. **Effect of penalty:** Increasing the waste penalty ")
-                f.write(f"reduces net benefit by **${abs(effect_B_Y1):,.2f}**. ")
-                f.write("However, this incentivizes better waste management.\n\n")
+                f.write(f"2. **Efecto de la penalidad:** Aumentar la penalidad por desperdicio ")
+                f.write(f"reduce el beneficio neto en **${abs(effect_B_Y1):,.2f}**. ")
+                f.write("Sin embargo, esto incentiva una mejor gestión del desperdicio.\n\n")
             
             if effect_B_Y2 < 0:
-                f.write(f"3. **Impact on waste:** A higher penalty reduces waste by ")
-                f.write(f"**{abs(effect_B_Y2):,.2f} kg**, demonstrating that penalties are effective ")
-                f.write("in minimizing food waste.\n\n")
+                f.write(f"3. **Impacto en desperdicio:** Una penalidad más alta reduce el desperdicio en ")
+                f.write(f"**{abs(effect_B_Y2):,.2f} kg**, demostrando que las penalizaciones son efectivas ")
+                f.write("para minimizar el desperdicio de alimentos.\n\n")
             
-            f.write("### 6. Recommendations\n\n")
-            f.write("- Seek a balance between transport costs and penalties\n")
-            f.write("- Consider investments in logistics to reduce transport costs\n")
-            f.write("- Implement monitoring systems to minimize waste\n\n")
+            f.write("### 6. Recomendaciones\n\n")
+            f.write("- Se recomienda buscar un equilibrio entre costos de transporte y penalizaciones\n")
+            f.write("- Considerar inversiones en logística para reducir costos de transporte\n")
+            f.write("- Implementar sistemas de monitoreo para minimizar desperdicio\n\n")
             
             f.write("---\n\n")
-            f.write(f"*Report automatically generated on {time.strftime('%Y-%m-%d %H:%M:%S')}*\n")
+            f.write(f"*Reporte generado automáticamente el {time.strftime('%Y-%m-%d %H:%M:%S')}*\n")
         
-        print(f"✓ Report generated at: {report_file}")
+        print(f"✓ Reporte generado en: {report_file}")
 
 
 def main():
     """
-    Main function to run the factorial experiment.
+    Función principal para ejecutar el experimento factorial.
     """
     print("=" * 80)
-    print("EXPERIMENTATION SYSTEM - 2² FACTORIAL DESIGN")
-    print("Food Donation Optimization")
+    print("SISTEMA DE EXPERIMENTACIÓN - DISEÑO FACTORIAL 2²")
+    print("Optimización de Donaciones de Alimentos")
     print("=" * 80)
     
-    # Experiment configuration
-    instance_file = "instance_distance_exp.json"
-    output_dir = "experiment_results"
+    # Configuración del experimento
+    instance_file = os.path.join(INSTANCE_DIR, 'instance_distance_exp.json')
+    output_dir = "resultados_experimento"
     
-    # Create experiment
+    # Crear experimento
     experiment = FactorialExperiment(instance_file, output_dir)
     
     try:
-        # Run experiment
-        # For quick tests: replications=1, time_limit=60
-        # For robust results: replications=3, time_limit=300
+        # Ejecutar experimento
+        # Para pruebas rápidas: replications=1, time_limit=60
+        # Para resultados robustos: replications=3, time_limit=300
         experiment.run_experiment(replications=1, time_limit=60)
         
-        # Analyze results
+        # Analizar resultados
         experiment.analyze_results()
         
-        # Export results
+        # Exportar resultados
         experiment.export_results()
         
-        # Generate report
+        # Generar reporte
         experiment.generate_report()
         
         print(f"\n{'='*80}")
-        print("EXPERIMENT COMPLETED SUCCESSFULLY")
+        print("EXPERIMENTO COMPLETADO EXITOSAMENTE")
         print(f"{'='*80}")
-        print(f"\nAll results are in the directory: {output_dir}/")
-        print("\nGenerated files:")
-        print(f"  • experiment_results.csv - Complete data")
-        print(f"  • experiment_results.json - Data in JSON format")
-        print(f"  • statistical_summary.csv - Summary by treatment")
-        print(f"  • effects_analysis.txt - Main effects analysis")
-        print(f"  • experiment_report.md - Complete report in Markdown")
+        print(f"\nTodos los resultados se encuentran en el directorio: {output_dir}/")
+        print("\nArchivos generados:")
+        print(f"  • resultados_experimento.csv - Datos completos")
+        print(f"  • resultados_experimento.json - Datos en formato JSON")
+        print(f"  • resumen_estadistico.csv - Resumen por tratamiento")
+        print(f"  • analisis_efectos.txt - Análisis de efectos principales")
+        print(f"  • reporte_experimento.md - Reporte completo en Markdown")
         
     except FileNotFoundError:
-        print(f"\n❌ Error: File '{instance_file}' not found")
-        print("Please ensure the instance file exists in the current directory.")
+        print(f"\n❌ Error: No se encontró el archivo '{instance_file}'")
+        print("Por favor, asegúrate de que el archivo de instancia existe en el directorio actual.")
     except Exception as e:
-        print(f"\n❌ Error during experiment execution: {e}")
+        print(f"\n❌ Error durante la ejecución del experimento: {e}")
         import traceback
         traceback.print_exc()
 

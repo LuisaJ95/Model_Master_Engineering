@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from IPython.display import display, HTML
 import sys
+import os
 from copy import deepcopy
 import json
 import time
@@ -27,7 +28,84 @@ print("✓ Libraries imported")
 
 # %%
 
-file_path = "instance_distance_exp.json"
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
+
+import pandas as pd
+
+# ------------------------------------------------------------------------------
+# Objective components export (V2). One definition shared by validation 1 and 2.
+# ------------------------------------------------------------------------------
+COP_PER_USD = 4052.86
+MONEY_COLS = ['objective_value', 'tax_benefit_products', 'tax_benefit_transport',
+              'own_fleet_costs', 'outsourcing_costs', 'waste_penalty',
+              'components_sum', 'sum_check_diff']
+
+
+def compute_objective_components(opt):
+    """Objective components of a solved FoodDonationOptimizer, with the same
+    formulas as _set_objective. kg donated = deliveries to food banks (own fleet
+    + outsourced); indirect pickups are not counted again."""
+    c = {k: 0.0 for k in ['tax_benefit_products', 'tax_benefit_transport', 'own_fleet_costs',
+                          'outsourcing_costs', 'waste_penalty', 'kg_own_fleet_delivered',
+                          'kg_outsourced', 'kg_wasted', 'kg_available']}
+    for r in opt.R_direct:
+        req = opt._get_requirement_by_id(r)
+        c_prod = opt.product_costs.get(req['product'], 0)
+        dist = req['distance']
+        for t in range(req['release_date'], req['expiration_date'] + 1):
+            y, x = opt.y_deliv[r, t].X, opt.x_out[r, t].X
+            c['tax_benefit_products'] += opt.beta * c_prod * (y + x)
+            c['tax_benefit_transport'] += opt.beta * opt.c_trans * dist * (y + opt.alpha * x)
+            c['own_fleet_costs'] += opt.c_trans * dist * y
+            c['outsourcing_costs'] += opt.alpha * opt.c_trans * dist * x
+            c['kg_own_fleet_delivered'] += y
+            c['kg_outsourced'] += x
+    for r in opt.R_indirect:
+        req = opt._get_requirement_by_id(r)
+        c_prod = opt.product_costs.get(req['product'], 0)
+        dist = req['dist_indirect']
+        for t in range(req['release_date'] + 1, req['expiration_date'] + 1):
+            y = opt.y_deliv[r, t].X
+            c['tax_benefit_products'] += opt.beta * c_prod * y
+            c['tax_benefit_transport'] += opt.beta * opt.c_trans * dist * y
+            c['own_fleet_costs'] += opt.c_trans * dist * y
+            c['kg_own_fleet_delivered'] += y
+    for r in opt.R_direct + opt.R_indirect:
+        w = opt.w[r].X
+        c['waste_penalty'] += opt.pi * w
+        c['kg_wasted'] += w
+        c['kg_available'] += opt._get_requirement_by_id(r)['quantity']
+    c['kg_donated'] = c['kg_own_fleet_delivered'] + c['kg_outsourced']
+    c['donation_rate_pct'] = 100 * c['kg_donated'] / c['kg_available'] if c['kg_available'] else 0.0
+    c['objective_value'] = opt.model.ObjVal
+    c['components_sum'] = (c['tax_benefit_products'] + c['tax_benefit_transport']
+                           - c['own_fleet_costs'] - c['outsourcing_costs'] - c['waste_penalty'])
+    c['sum_check_diff'] = c['objective_value'] - c['components_sum']
+    c['sum_check_ok'] = abs(c['sum_check_diff']) <= 1e-6 * max(1.0, abs(c['objective_value']))
+    return c
+
+
+def export_components(rows, basename):
+    """Write the components of several runs to <basename>.csv/.xlsx, in COP and USD."""
+    df = pd.DataFrame(rows)
+    for col in MONEY_COLS:
+        df[f'{col}_usd'] = df[col] / COP_PER_USD
+    df = df.rename(columns={col: f'{col}_cop' for col in MONEY_COLS})
+    df['cop_per_usd'] = COP_PER_USD
+    df.to_csv(f'{basename}.csv', index=False, encoding='utf-8-sig')
+    df.to_excel(f'{basename}.xlsx', index=False)
+    ok = bool(df['sum_check_ok'].all())
+    print(f"\n✓ Objective components exported to {basename}.csv / .xlsx "
+          f"({len(df)} runs) - components sum to objective: {'YES' if ok else 'NO'}")
+    if not ok:
+        print(df.loc[~df['sum_check_ok'], ['run', 'objective_value_cop', 'components_sum_cop',
+                                           'sum_check_diff_cop']])
+    return df
+
+file_path = os.path.join(INSTANCE_DIR, 'instance_distance_exp.json')
 
 with open(file_path, "r") as f:
     data = json.load(f)
@@ -562,9 +640,7 @@ class FoodDonationOptimizer:
         elif status == GRB.TIME_LIMIT:
             print(f"⚠️ TIME LIMIT REACHED after {elapsed:.2f}s")
             if self.model.SolCount > 0:
-                print(f"  - Best feasible solution found: ${self.model.ObjVal:,.2f}")
-                print(f"  - Best bound: ${self.model.ObjBound:,.2f}")
-                print(f"  - Gap: {self.model.MIPGap*100:.2f}%")
+                print(f"  - Best solution found (not proven optimal): ${self.model.ObjVal:,.2f}")
         else:
             print(f"✗ Optimization ended with status {status}")
         
@@ -902,7 +978,6 @@ def main():
         # Configure environment parameters for better performance
         env.setParam('OutputFlag', 1)  # Show solver output
         env.setParam('TimeLimit', 600)  # 10 minutes max
-        env.setParam('MIPFocus', 1)  # Focus on finding good feasible solutions
         env.setParam('Presolve', 2)  # Aggressive presolve
         env.setParam('Threads', 0)  # Use all available threads
         
@@ -916,7 +991,7 @@ def main():
         with FoodDonationOptimizer(env) as optimizer:
             try:
                 # Load data
-                optimizer.load_data_from_json('instance_distance_exp.json')
+                optimizer.load_data_from_json(os.path.join(INSTANCE_DIR, 'instance_distance_exp.json'))
                 
                 # Build model
                 optimizer.build_model()
@@ -933,11 +1008,15 @@ def main():
                         # Export solution to JSON
                         optimizer.export_solution('solution.json')
                         
+                        # V2: objective components of the base case, in COP and USD
+                        export_components([{'run': 'Base case', **compute_objective_components(optimizer)}],
+                                          'base_case_components')
+                        
                         # Write model to LP file
                         optimizer.write_model('model.lp')
                 
             except FileNotFoundError:
-                print("\n❌ Error: instance_distance_exp.json not found")
+                print(f"\n❌ Error: instance_distance_exp.json not found in {INSTANCE_DIR}")
                 print("Please make sure the instance file exists in the current directory")
             except Exception as e:
                 print(f"\n❌ Error during optimization: {e}")

@@ -18,6 +18,11 @@ import numpy as np
 import pandas as pd
 import time
 import os
+
+# Instance JSON files live in the Instances/ folder next to this script
+INSTANCE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd(),
+    'Instances')
 from copy import deepcopy
 
 # Try to import matplotlib for plots
@@ -727,7 +732,7 @@ def main():
     print("Complementary Experiment: Transport Cost Variation")
     print("=" * 80)
 
-    instance_file = "instance_distance_exp.json"
+    instance_file = os.path.join(INSTANCE_DIR, 'instance_distance_exp.json')
     output_dir = "sensitivity_results"
 
     analyzer = SensitivityAnalyzer(instance_file, output_dir)
