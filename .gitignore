@@ -1,0 +1,27 @@
+# Instance data (confidential, not distributed)
+Instances/*.json
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Gurobi / model outputs
+*.lp
+*.ilp
+*.log
+gurobi.log
+solution.json
+temp_*.json
+
+# Generated results
+sensitivity_results/
+*.pkl
+*.png
+*.csv
+*.xlsx
+analysis_report.md
+multi_instance_summary.json
+insights_report.json
+scenario1_results.json
+informe_experimento_factorial.txt
